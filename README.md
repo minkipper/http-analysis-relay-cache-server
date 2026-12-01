@@ -36,6 +36,7 @@
 | `lru_cache.py` | C | 바이트 용량 기반 LRU 캐시, URL 키 정규화, 캐시 정책(`is_cacheable`) |
 | `role_d_concurrency.py` | D | 멀티스레드 통합 서버, Lock 동기화, 벤치마크, 자체 테스트(`--self-test`) |
 | `integrated_proxy.py` | 통합 | 4개 모듈을 연결해 실행하고 프록시 설정된 크롬 창을 띄우는 실행 파일 |
+| `pki.py` | ① PKI | (HTTPS 캐싱 준비) 팀 사설 Root CA 생성, 도메인별 인증서 자동 발급 `get_cert_for(host)`. 등록·삭제 방법은 `docs/CA_GUIDE.md` |
 
 * **HTTP**: 파싱 → 블랙리스트 차단(403) → LRU 캐시 조회 → (미적중 시) Origin 중계 후 캐시 저장
 * **HTTPS**: 블랙리스트 차단(403) → CONNECT 터널로 암호화된 채 통과 (종단 간 암호화로 내용 확인이 불가능하므로 캐시하지 않음)
@@ -111,6 +112,7 @@ All team members first collaborate to complete Stage 1 (Role A's single-connecti
 | `lru_cache.py` | C | Byte-bounded LRU cache, URL key normalization, cache policy (`is_cacheable`) |
 | `role_d_concurrency.py` | D | Multi-threaded integrated server, lock synchronization, benchmark, self-tests (`--self-test`) |
 | `integrated_proxy.py` | Integration | Wires the four modules together and opens a Chrome window configured to use the proxy |
+| `pki.py` | ① PKI | (HTTPS caching groundwork) Creates the team's private Root CA and issues per-domain certificates with `get_cert_for(host)`. Install/removal steps in `docs/CA_GUIDE.md` |
 
 * **HTTP**: parse → blacklist (403) → LRU cache lookup → on miss, relay to origin and store in cache
 * **HTTPS**: blacklist (403) → pass through the CONNECT tunnel still encrypted (end-to-end encryption hides the content, so it is not cached)

@@ -8,3 +8,4 @@ out/
 *.pcap
 *.pcapng
 .DS_Store
+certs/
