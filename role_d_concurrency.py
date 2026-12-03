@@ -477,11 +477,14 @@ class MultiThreadedProxyServer:
         make_key_fn=None,
         recv_fn=None,
         send_error_fn=None,
+        mitm_session=None,
     ):
         self.host = host
         self.port = port
         self.single_threaded = single_threaded
         self.disable_cache = disable_cache
+        # 역할 ② (tls_session.MitmSession): 지정 도메인 HTTPS 를 복호화해서 캐시. None 이면 모든 HTTPS 를 터널로
+        self.mitm_session = mitm_session
 
         # 역할 A, B, C 구현체 연결
         self.parse_http_request = parser_fn or parse_http_request
@@ -634,6 +637,10 @@ class MultiThreadedProxyServer:
 
             # [역할 A] HTTPS(CONNECT): encrypted end to end, so relay bytes blindly (no parsing/caching)
             if method == "CONNECT":
+                # [역할 ②] 지정 도메인이면 TLS 를 복호화해서 HTTP 처럼 캐시, 아니면 아래 터널로 통과
+                if self.mitm_session is not None and self.mitm_session.wants(host):
+                    self.mitm_session.handle(client_socket, host, port, self, early_data=body)
+                    return
                 if _proxy_tunnel is None:
                     self.send_error(client_socket, 501, "Not Implemented")
                     return

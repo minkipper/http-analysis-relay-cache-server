@@ -37,9 +37,11 @@
 | `role_d_concurrency.py` | D | 멀티스레드 통합 서버, Lock 동기화, 벤치마크, 자체 테스트(`--self-test`) |
 | `integrated_proxy.py` | 통합 | 4개 모듈을 연결해 실행하고 프록시 설정된 크롬 창을 띄우는 실행 파일 |
 | `pki.py` | ① PKI | (HTTPS 캐싱 준비) 팀 사설 Root CA 생성, 도메인별 인증서 자동 발급 `get_cert_for(host)`. 등록·삭제 방법은 `docs/CA_GUIDE.md` |
+| `tls_session.py` | ② TLS 세션 | 지정 도메인 HTTPS 복호화·재암호화(MITM), ALPN `http/1.1` 고정, 원 서버 인증서 검증, keep-alive. 그 외 HTTPS는 터널. 자체 테스트(`--self-test`) |
 
 * **HTTP**: 파싱 → 블랙리스트 차단(403) → LRU 캐시 조회 → (미적중 시) Origin 중계 후 캐시 저장
 * **HTTPS**: 블랙리스트 차단(403) → CONNECT 터널로 암호화된 채 통과 (종단 간 암호화로 내용 확인이 불가능하므로 캐시하지 않음)
+* **HTTPS, `--mitm`으로 지정한 도메인**: 우리 CA 인증서로 TLS 종단 → 복호화된 요청을 `https://host/path` 키로 LRU 캐시 조회 → (미적중 시) 원 서버와 새 TLS(인증서 검증)로 중계 후 캐시 저장 → 다시 암호화해서 전달
 
 ### 5. 실행 방법
 
@@ -66,6 +68,14 @@ python3 integrated_proxy.py --max-bytes 100000000
 
 * 주요 옵션: `--no-cache` (캐시 끄기), `--single-thread` (단일 스레드), `--no-browser` (크롬 자동 실행 안 함), `--port` (포트 변경)
 * 통합 자체 테스트: `python3 role_d_concurrency.py --self-test`
+
+* **HTTPS 캐시(MITM)**: `integrated_proxy_v2.py`에 `--mitm`으로 도메인을 지정합니다(앞에 점을 붙이면 하위 도메인 포함). 브라우저로 보려면 먼저 `certs/ca.crt`를 신뢰 등록합니다(`docs/CA_GUIDE.md`). 등록 없이 확인할 때는 curl에 `--cacert`를 줍니다.
+
+```bash
+python3 integrated_proxy_v2.py --no-browser --mitm example.com,docs.python.org
+curl -x http://127.0.0.1:8888 --cacert certs/ca.crt https://example.com/   # 두 번째부터 [MITM HIT ]
+python3 tls_session.py --self-test   # 인터넷·CA 등록 없이 임시 CA로 12개 항목 확인
+```
 
 ### 6. 다음 단계 (논의 중)
 * HTTPS에서도 캐시 효과를 얻기 위해 **지정 도메인만 MITM 복호화 후 정적 리소스(이미지·CSS·JS)를 캐싱**하고, 그 외 HTTPS는 기존 터널로 통과시키는 방향을 검토 중입니다.

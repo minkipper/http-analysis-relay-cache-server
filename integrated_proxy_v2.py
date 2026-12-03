@@ -22,8 +22,10 @@ import time
 
 import http_parser
 import lru_cache
+import pki
 import proxy
 import role_d_concurrency
+import tls_session
 
 DEFAULT_START_URL = "http://example.com"
 
@@ -121,6 +123,7 @@ def build_integrated_server(
     single_threaded: bool = False,
     disable_cache: bool = False,
     verbose: bool = True,
+    mitm_hosts: str = "",
 ) -> role_d_concurrency.MultiThreadedProxyServer:
     """Create a MultiThreadedProxyServer explicitly wired to the 4 teammate modules."""
     if not role_d_concurrency._HAS_ROLE_A_PROXY:
@@ -157,6 +160,11 @@ def build_integrated_server(
         kwargs["tunnel_fn"] = proxy.tunnel
     if "make_key_fn" in init_params and hasattr(lru_cache, "make_key"):
         kwargs["make_key_fn"] = lru_cache.make_key
+    # Role ② (tls_session.py): decrypt and cache HTTPS only for these domains, tunnel every other HTTPS site
+    if mitm_hosts and "mitm_session" in init_params:
+        kwargs["mitm_session"] = tls_session.MitmSession(
+            tls_session.parse_targets(mitm_hosts), verbose=verbose
+        )
 
     return role_d_concurrency.MultiThreadedProxyServer(**kwargs)
 
@@ -219,6 +227,12 @@ def main() -> None:
         action="store_true",
         help="Suppress per-request cache/tunnel logs",
     )
+    parser.add_argument(
+        "--mitm",
+        default="",
+        help="Comma-separated HTTPS domains to decrypt and cache, e.g. example.com,.wikipedia.org "
+        "(a leading dot includes subdomains; requires trusting certs/ca.crt, see docs/CA_GUIDE.md)",
+    )
     args = parser.parse_args()
 
     _load_dotenv_file()
@@ -232,6 +246,7 @@ def main() -> None:
         single_threaded=args.single_thread,
         disable_cache=args.no_cache,
         verbose=not args.quiet,
+        mitm_hosts=args.mitm,
     )
 
     srv_thread = threading.Thread(target=server.start_server, daemon=True)
@@ -242,6 +257,10 @@ def main() -> None:
         f"Proxy listening on http://{args.host}:{bound_port} "
         "(wired: proxy.py + http_parser.py + lru_cache.py + role_d_concurrency.py)"
     )
+    if args.mitm:
+        targets = ", ".join(sorted(tls_session.parse_targets(args.mitm)))
+        print(f"HTTPS MITM cache: {targets} (other HTTPS sites: tunnel)")
+        print(f"  trust this CA in the browser first: {pki.ensure_ca()}  (docs/CA_GUIDE.md)")
     solar_model = os.environ.get("UPSTAGE_MODEL") or "solar-pro4"
     if os.environ.get("UPSTAGE_API_KEY"):
         print(f"Upstage Solar Agent: ENABLED (model: {solar_model})")
