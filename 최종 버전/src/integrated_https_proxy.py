@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import hashlib
 import inspect
 import json
 import os
@@ -129,12 +130,78 @@ def _decode_cli_bytes(data: bytes | str | None) -> str:
     return data.decode("utf-8", errors="replace").strip()
 
 
-def is_root_ca_installed(ca_name: str = pki.CA_NAME) -> bool | None:
-    """Return True if our Root CA is trusted by the OS store, False if missing, or None if unsupported."""
+def _cert_sha1_thumbprint(ca_cert_path: str | None) -> str | None:
+    """Return lowercase SHA-1 hex thumbprint of a PEM certificate (stdlib only)."""
+    if not ca_cert_path:
+        return None
+    try:
+        pem = Path(ca_cert_path).read_text(encoding="utf-8")
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        return hashlib.sha1(der).hexdigest().lower()
+    except Exception:
+        return None
+
+
+def _set_pki_cert_dir(base_dir: Path) -> None:
+    """Point pki module paths at base_dir cleanly and reset in-memory issued map."""
+    (base_dir / "hosts").mkdir(parents=True, exist_ok=True)
+    pki.CERT_DIR = base_dir
+    pki.CA_CERT = base_dir / "ca.crt"
+    pki.CA_KEY = base_dir / "ca.key"
+    pki.LEAF_KEY = base_dir / "leaf.key"
+    pki.HOST_DIR = base_dir / "hosts"
+    pki._issued.clear()
+
+
+def _configure_runtime_cert_dir() -> None:
+    """Use a persistent writable CA dir for frozen EXE and reuse an already-trusted CA if present."""
+    if not getattr(sys, "frozen", False):
+        return
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        target_dir = Path(local_app) / "LRUProxyServer" / "certs"
+    else:
+        target_dir = Path(sys.executable).resolve().parent / "certs"
+
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates = [
+        target_dir,
+        exe_dir / "certs",
+        exe_dir.parent / "certs",
+    ]
+    for cand in candidates:
+        ca_crt = cand / "ca.crt"
+        ca_key = cand / "ca.key"
+        if ca_crt.exists() and ca_key.exists():
+            if is_root_ca_installed(pki.CA_NAME, str(ca_crt)) is True:
+                if cand.resolve() != target_dir.resolve():
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    old_thumb = _cert_sha1_thumbprint(str(target_dir / "ca.crt"))
+                    new_thumb = _cert_sha1_thumbprint(str(ca_crt))
+                    shutil.copy2(ca_crt, target_dir / "ca.crt")
+                    shutil.copy2(ca_key, target_dir / "ca.key")
+                    if (cand / "leaf.key").exists():
+                        shutil.copy2(cand / "leaf.key", target_dir / "leaf.key")
+                    if old_thumb != new_thumb and (target_dir / "hosts").exists():
+                        for old_host_crt in (target_dir / "hosts").glob("*.crt"):
+                            old_host_crt.unlink(missing_ok=True)
+                _set_pki_cert_dir(target_dir)
+                return
+
+    _set_pki_cert_dir(target_dir)
+
+
+def is_root_ca_installed(
+    ca_name: str = pki.CA_NAME,
+    ca_cert_path: str | None = None,
+) -> bool | None:
+    """Return True only if the exact Root CA (matching SHA-1 when path given) is trusted by OS store."""
     try:
         if os.name == "nt":
+            thumb = _cert_sha1_thumbprint(ca_cert_path)
+            query = thumb if thumb else ca_name
             res = subprocess.run(
-                ["certutil", "-user", "-store", "Root", ca_name],
+                ["certutil", "-user", "-store", "Root", query],
                 capture_output=True,
             )
             return res.returncode == 0
@@ -153,6 +220,14 @@ def install_root_ca(ca_cert_path: str) -> tuple[bool, str]:
     """Install the Root CA certificate into the current user's OS Trusted Root store."""
     try:
         if os.name == "nt":
+            if (
+                is_root_ca_installed(pki.CA_NAME, None) is True
+                and is_root_ca_installed(pki.CA_NAME, ca_cert_path) is False
+            ):
+                subprocess.run(
+                    ["certutil", "-user", "-delstore", "Root", pki.CA_NAME],
+                    capture_output=True,
+                )
             res = subprocess.run(
                 ["certutil", "-user", "-addstore", "Root", ca_cert_path],
                 capture_output=True,
@@ -192,8 +267,8 @@ def ensure_root_ca_trusted(
     interactive: bool = True,
     input_fn=input,
 ) -> bool | None:
-    """Check whether Root CA is trusted; offer immediate installation if interactive."""
-    installed = is_root_ca_installed(pki.CA_NAME)
+    """Check whether this exact Root CA is trusted; offer immediate installation if interactive."""
+    installed = is_root_ca_installed(pki.CA_NAME, ca_cert_path)
     if installed is True:
         print(f"[CA] 신뢰할 수 있는 루트 저장소에 '{pki.CA_NAME}' 등록 확인됨.")
         return True
@@ -2038,6 +2113,7 @@ def main() -> None:
 
     _load_dotenv_file()
     openssl_mode = enable_wsl_openssl_bridge()
+    _configure_runtime_cert_dir()
 
     if args.uninstall_ca:
         ok, msg = uninstall_root_ca(pki.CA_NAME)
@@ -2204,4 +2280,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as _fatal_exc:
+        import traceback
+        traceback.print_exc()
+        if getattr(sys, "frozen", False) and bool(sys.stdin and sys.stdin.isatty()):
+            try:
+                input("\n오류가 발생했습니다. 창을 닫으려면 Enter를 누르세요...")
+            except EOFError:
+                pass
+        sys.exit(1)
