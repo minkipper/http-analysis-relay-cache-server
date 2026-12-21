@@ -405,6 +405,27 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
         return report
 
 
+def _strip_browser_cache_headers(raw: bytes) -> bytes:
+    """Prevent browser L1 cache from hoarding responses so proxy L2 cache serves reloads directly."""
+    sep = raw.find(b"\r\n\r\n")
+    if sep == -1:
+        return raw
+    head, rest = raw[:sep], raw[sep:]
+    lines = head.split(b"\r\n")
+    if not lines:
+        return raw
+    drop = {b"cache-control", b"expires", b"etag", b"last-modified", b"pragma"}
+    kept = [lines[0]]
+    for ln in lines[1:]:
+        name = ln.split(b":", 1)[0].strip().lower()
+        if name not in drop:
+            kept.append(ln)
+    kept.append(b"Cache-Control: no-store, no-cache, must-revalidate, max-age=0")
+    kept.append(b"Pragma: no-cache")
+    kept.append(b"Expires: 0")
+    return b"\r\n".join(kept) + rest
+
+
 class PolicyTlsSession(tls_session.MitmSession):
     """
     Subclasses Role 2's MitmSession to pass full request context (method, path, head)
@@ -418,9 +439,11 @@ class PolicyTlsSession(tls_session.MitmSession):
         upstream_cafile: str | None = None,
         verbose: bool = True,
         enable_upstream_pool: bool = True,
+        prevent_browser_cache: bool = False,
     ):
         self.policy = policy
         self.dashboard = None
+        self.prevent_browser_cache = bool(prevent_browser_cache)
         super().__init__(
             targets=policy.is_target_domain,
             cert_for=cert_for,
@@ -478,6 +501,8 @@ class PolicyTlsSession(tls_session.MitmSession):
             if cache_state == "FRESH" and cached is not None:
                 aged = cache_policy.inject_age_header(cached, (entry_meta or {}).get("age", 0))
                 out, keep = tls_session.for_client(aged, method, client_keep_alive)
+                if self.prevent_browser_cache:
+                    out = _strip_browser_cache_headers(out)
                 tls.sendall(out)
                 elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                 if hasattr(server.sync, "record_https_hit"):
@@ -533,6 +558,8 @@ class PolicyTlsSession(tls_session.MitmSession):
                 last_modified=new_meta["last_modified"],
             )
             out, keep = tls_session.for_client(merged, method, client_keep_alive)
+            if self.prevent_browser_cache:
+                out = _strip_browser_cache_headers(out)
             tls.sendall(out)
             elapsed_ms = (time.perf_counter() - t_start) * 1000.0
             if hasattr(server.sync, "record_https_revalidated_304"):
@@ -572,6 +599,8 @@ class PolicyTlsSession(tls_session.MitmSession):
                 policy_skipped = True
 
         out, keep = tls_session.for_client(response, method, client_keep_alive)
+        if self.prevent_browser_cache:
+            out = _strip_browser_cache_headers(out)
         tls.sendall(out)
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
         if hasattr(server.sync, "record_https_miss"):
@@ -612,7 +641,9 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
         policy_obj: cache_policy.HTTPSCachePolicy | None = None,
         blacklist=None,
         enable_upstream_pool: bool = True,
+        prevent_browser_cache: bool = False,
     ):
+        self.prevent_browser_cache = bool(prevent_browser_cache)
         init_params = inspect.signature(_BASE_PROXY_CLS.__init__).parameters
         base_kwargs = {
             "host": host,
@@ -818,7 +849,12 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
             if cache_key is not None:
                 cached_bytes = self.sync.safe_cache_get(cache_key)
                 if cached_bytes is not None:
-                    client_socket.sendall(cached_bytes)
+                    out_http = (
+                        _strip_browser_cache_headers(cached_bytes)
+                        if self.prevent_browser_cache
+                        else cached_bytes
+                    )
+                    client_socket.sendall(out_http)
                     elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                     self.sync.record_hit(elapsed_ms, len(cached_bytes))
                     self._log(
@@ -857,7 +893,12 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
                     self.sync.record_cache_uncacheable()
 
             if response_bytes:
-                client_socket.sendall(response_bytes)
+                out_http = (
+                    _strip_browser_cache_headers(response_bytes)
+                    if self.prevent_browser_cache
+                    else response_bytes
+                )
+                client_socket.sendall(out_http)
             elapsed_ms = (time.perf_counter() - t_start) * 1000.0
             self.sync.record_miss(elapsed_ms, handshake_rtt_ms)
             self._log(
@@ -877,24 +918,37 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
 
 
 def _load_dotenv_file(env_path: str | None = None) -> bool:
-    loader = getattr(role_d_concurrency, "load_dotenv_file", None)
-    if callable(loader):
-        return loader(env_path) if env_path is not None else loader()
-    target = env_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-    if not os.path.isfile(target):
-        return False
-    loaded = False
-    with open(target, encoding="utf-8") as fp:
-        for raw_line in fp:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            key, val = key.strip(), val.strip().strip("'\"")
-            if key:
-                os.environ.setdefault(key, val)
-                loaded = True
-    return loaded
+    candidates: list[str] = []
+    if env_path is not None:
+        candidates.append(env_path)
+    else:
+        base_dir = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+        candidates.extend([
+            str(base_dir / ".env"),
+            str(base_dir.parent / ".env"),
+            str(Path.cwd() / ".env"),
+        ])
+
+    seen: set[str] = set()
+    for target in candidates:
+        norm = os.path.normcase(os.path.abspath(target))
+        if norm in seen or not os.path.isfile(target):
+            continue
+        seen.add(norm)
+        loaded = False
+        with open(target, encoding="utf-8") as fp:
+            for raw_line in fp:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key, val = key.strip(), val.strip().strip("'\"")
+                if key:
+                    os.environ.setdefault(key, val)
+                    loaded = True
+        if loaded:
+            return True
+    return False
 
 
 _BROWSER_SPECS = (
@@ -995,6 +1049,7 @@ def build_chrome_command(
     ]
     if disable_browser_cache:
         cmd.extend([
+            "--disable-http-cache",
             "--disk-cache-size=1",
             "--media-cache-size=1",
             "--aggressive-cache-discard",
@@ -1120,6 +1175,7 @@ def build_unified_server(
     allow_request_cookie: bool = False,
     upstream_cafile: str | None = None,
     enable_upstream_pool: bool = True,
+    prevent_browser_cache: bool = False,
 ) -> UnifiedHttpsProxyServer:
     """Assemble Role 1 + Role 2 + Role 3 + Role 4 into one ready-to-start proxy server."""
     policy_obj = None
@@ -1137,6 +1193,7 @@ def build_unified_server(
             upstream_cafile=upstream_cafile,
             verbose=verbose,
             enable_upstream_pool=enable_upstream_pool,
+            prevent_browser_cache=prevent_browser_cache,
         )
 
     cache_engine = lru_cache.LRUCache(
@@ -1163,6 +1220,7 @@ def build_unified_server(
         mitm_session=session_obj,
         policy_obj=policy_obj,
         enable_upstream_pool=enable_upstream_pool,
+        prevent_browser_cache=prevent_browser_cache,
     )
 
 
@@ -2165,6 +2223,7 @@ def main() -> None:
         allow_html=args.allow_html,
         allow_request_cookie=args.allow_request_cookie,
         enable_upstream_pool=not args.no_upstream_pool,
+        prevent_browser_cache=not args.keep_browser_cache,
     )
 
     srv_thread = threading.Thread(target=server.start_server, daemon=True)
@@ -2245,38 +2304,51 @@ def main() -> None:
         control_server.stop()
         if control_proc is not None and control_proc.poll() is None:
             try:
-                control_proc.terminate()
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(control_proc.pid)],
+                        capture_output=True,
+                    )
+                else:
+                    control_proc.terminate()
             except OSError:
                 pass
         server.stop()
         if not args.quiet and bool(sys.stdout and sys.stdout.isatty()):
             _clear_console_screen()
             _restore_and_focus_console_window()
-        print(f"{shutdown_reason}\n")
+        print(f"{shutdown_reason}\n", flush=True)
         report = server.sync.get_benchmark_report()
         report_json = json.dumps(report, indent=2, ensure_ascii=False)
-        print(report_json)
+        print(report_json, flush=True)
         if args.save_report:
             out_dir = os.path.dirname(os.path.abspath(args.save_report))
             if out_dir:
                 os.makedirs(out_dir, exist_ok=True)
             with open(args.save_report, "w", encoding="utf-8") as fp:
                 fp.write(report_json + "\n")
-            print(f"Saved report -> {args.save_report}")
-        print("\n[Upstage Solar Agent Diagnosis]")
+            print(f"Saved report -> {args.save_report}", flush=True)
+        print("\n[Upstage Solar Agent Diagnosis] 분석 중... (잠시 기다려 주세요)", flush=True)
         try:
             agent_res = role_d_concurrency.SolarProxyAgent(server=server, model=solar_model).run()
-            print(f"Mode: {agent_res.get('mode')} | Tools: {agent_res.get('tool_calls')}")
-            print(agent_res.get("summary", ""))
+            print(f"Mode: {agent_res.get('mode')} | Tools: {agent_res.get('tool_calls')}", flush=True)
+            print(agent_res.get("summary", ""), flush=True)
         except Exception as exc:
-            print(f"Solar Agent 진단 호출 실패 (로컬 폴백 대체): {exc}")
+            print(f"Solar Agent 진단 호출 실패 (로컬 폴백 대체): {exc}", flush=True)
             print(
                 role_d_concurrency.SolarProxyAgent(
                     server=server, api_key="", model=solar_model
-                ).run().get("summary", "")
+                ).run().get("summary", ""),
+                flush=True,
             )
         if browser_profile_dir:
             shutil.rmtree(browser_profile_dir, ignore_errors=True)
+        if getattr(sys, "frozen", False) and bool(sys.stdin and sys.stdin.isatty()):
+            print("\n" + "=" * 68, flush=True)
+            try:
+                input("분석이 완료되었습니다. 창을 닫으려면 Enter를 누르세요...")
+            except EOFError:
+                pass
 
 
 if __name__ == "__main__":
