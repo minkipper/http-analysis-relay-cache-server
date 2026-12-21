@@ -1,0 +1,219 @@
+{
+  "scene1_nontarget_tunnel": {
+    "action_result": [
+      200,
+      589
+    ],
+    "pcap_analysis": {
+      "pcap_file": "C:\\Users\\minki\\OneDrive\\Desktop\\프로젝트\\컴퓨터네트워크 프로젝트\\out\\week13\\scene1_nontarget_tunnel.pcapng",
+      "proxy_port": 8888,
+      "proxy_packets": 23,
+      "proxy_bytes": 9527,
+      "origin_443_packets": 22,
+      "origin_443_bytes": 9605,
+      "tls_sni_counts": {
+        "example.com": 2
+      }
+    },
+    "proxy_snapshot": {
+      "total_requests": 1,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "cache_uncacheable": 0,
+      "cache_rejected_oversize": 0,
+      "hit_ratio_pct": 0.0,
+      "blocked_requests": 0,
+      "errors": 0,
+      "active_threads": 0,
+      "peak_concurrent_threads": 1,
+      "saved_bandwidth_bytes": 0,
+      "avg_hit_latency_ms": 0.0,
+      "p50_hit_latency_ms": 0.0,
+      "p95_hit_latency_ms": 0.0,
+      "avg_miss_latency_ms": 0.0,
+      "p50_miss_latency_ms": 0.0,
+      "p95_miss_latency_ms": 0.0,
+      "avg_tcp_handshake_rtt_ms": 0.0,
+      "cache_speedup_factor": 0.0,
+      "cache_lock_acquisitions": 1,
+      "avg_cache_lock_wait_ms": 0.0011,
+      "max_cache_lock_wait_ms": 0.0011,
+      "cache_engine_stats": {
+        "items": 0,
+        "bytes_used": 0,
+        "max_bytes": 10485760,
+        "hits": 0,
+        "misses": 0,
+        "evictions": 0,
+        "rejected": 0
+      },
+      "max_threads": 64,
+      "https_tunnel_sessions": 1,
+      "https_tls_sessions": 0,
+      "https_cache_hits": 0,
+      "https_cache_misses": 0,
+      "https_policy_skipped": 0,
+      "cache_policy_stats": {
+        "targets": [
+          "docs.python.org"
+        ],
+        "static_only": true,
+        "allow_html": false,
+        "block_request_cookie": true,
+        "domain_decisions": {
+          "deny:not_in_targets": 1
+        },
+        "lookup_decisions": {},
+        "store_decisions": {}
+      }
+    }
+  },
+  "scene2_docs_python_miss": {
+    "action_result": [
+      200,
+      19805
+    ],
+    "pcap_analysis": {
+      "pcap_file": "C:\\Users\\minki\\OneDrive\\Desktop\\프로젝트\\컴퓨터네트워크 프로젝트\\out\\week13\\scene2_docs_python_miss.pcapng",
+      "proxy_port": 8888,
+      "proxy_packets": 27,
+      "proxy_bytes": 26682,
+      "origin_443_packets": 40,
+      "origin_443_bytes": 29480,
+      "tls_sni_counts": {
+        "docs.python.org": 2
+      }
+    },
+    "proxy_snapshot": {
+      "total_requests": 2,
+      "cache_hits": 0,
+      "cache_misses": 1,
+      "cache_uncacheable": 0,
+      "cache_rejected_oversize": 0,
+      "hit_ratio_pct": 0.0,
+      "blocked_requests": 0,
+      "errors": 0,
+      "active_threads": 0,
+      "peak_concurrent_threads": 1,
+      "saved_bandwidth_bytes": 0,
+      "avg_hit_latency_ms": 0.0,
+      "p50_hit_latency_ms": 0.0,
+      "p95_hit_latency_ms": 0.0,
+      "avg_miss_latency_ms": 223.189,
+      "p50_miss_latency_ms": 223.189,
+      "p95_miss_latency_ms": 223.189,
+      "avg_tcp_handshake_rtt_ms": 9.72,
+      "cache_speedup_factor": 0.0,
+      "cache_lock_acquisitions": 4,
+      "avg_cache_lock_wait_ms": 0.0007,
+      "max_cache_lock_wait_ms": 0.0011,
+      "cache_engine_stats": {
+        "items": 1,
+        "bytes_used": 20367,
+        "max_bytes": 10485760,
+        "hits": 0,
+        "misses": 1,
+        "evictions": 0,
+        "rejected": 0
+      },
+      "max_threads": 64,
+      "https_tunnel_sessions": 1,
+      "https_tls_sessions": 1,
+      "https_cache_hits": 0,
+      "https_cache_misses": 1,
+      "https_policy_skipped": 0,
+      "cache_policy_stats": {
+        "targets": [
+          "docs.python.org"
+        ],
+        "static_only": true,
+        "allow_html": false,
+        "block_request_cookie": true,
+        "domain_decisions": {
+          "deny:not_in_targets": 1,
+          "ok:target_matched:docs.python.org": 1
+        },
+        "lookup_decisions": {
+          "ok:request_eligible": 1
+        },
+        "store_decisions": {
+          "ok:static_mime:text/css": 1
+        }
+      }
+    }
+  },
+  "scene3_docs_python_hit": {
+    "action_result": [
+      200,
+      19805
+    ],
+    "pcap_analysis": {
+      "pcap_file": "C:\\Users\\minki\\OneDrive\\Desktop\\프로젝트\\컴퓨터네트워크 프로젝트\\out\\week13\\scene3_docs_python_hit.pcapng",
+      "proxy_port": 8888,
+      "proxy_packets": 27,
+      "proxy_bytes": 26682,
+      "origin_443_packets": 0,
+      "origin_443_bytes": 0,
+      "tls_sni_counts": {
+        "docs.python.org": 1
+      }
+    },
+    "proxy_snapshot": {
+      "total_requests": 3,
+      "cache_hits": 1,
+      "cache_misses": 1,
+      "cache_uncacheable": 0,
+      "cache_rejected_oversize": 0,
+      "hit_ratio_pct": 50.0,
+      "blocked_requests": 0,
+      "errors": 0,
+      "active_threads": 0,
+      "peak_concurrent_threads": 1,
+      "saved_bandwidth_bytes": 20367,
+      "avg_hit_latency_ms": 0.118,
+      "p50_hit_latency_ms": 0.118,
+      "p95_hit_latency_ms": 0.118,
+      "avg_miss_latency_ms": 223.189,
+      "p50_miss_latency_ms": 223.189,
+      "p95_miss_latency_ms": 223.189,
+      "avg_tcp_handshake_rtt_ms": 9.72,
+      "cache_speedup_factor": 1891.43,
+      "cache_lock_acquisitions": 6,
+      "avg_cache_lock_wait_ms": 0.0007,
+      "max_cache_lock_wait_ms": 0.0011,
+      "cache_engine_stats": {
+        "items": 1,
+        "bytes_used": 20367,
+        "max_bytes": 10485760,
+        "hits": 1,
+        "misses": 1,
+        "evictions": 0,
+        "rejected": 0
+      },
+      "max_threads": 64,
+      "https_tunnel_sessions": 1,
+      "https_tls_sessions": 2,
+      "https_cache_hits": 1,
+      "https_cache_misses": 1,
+      "https_policy_skipped": 0,
+      "cache_policy_stats": {
+        "targets": [
+          "docs.python.org"
+        ],
+        "static_only": true,
+        "allow_html": false,
+        "block_request_cookie": true,
+        "domain_decisions": {
+          "deny:not_in_targets": 1,
+          "ok:target_matched:docs.python.org": 2
+        },
+        "lookup_decisions": {
+          "ok:request_eligible": 2
+        },
+        "store_decisions": {
+          "ok:static_mime:text/css": 1
+        }
+      }
+    }
+  }
+}

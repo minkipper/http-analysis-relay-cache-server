@@ -3,7 +3,7 @@
 - **프로젝트명**: 멀티스레드 기반 고성능 HTTP/HTTPS 프록시 및 LRU 캐싱 서버 구현
 - **비교 대상**:
   1. **브라우저 기본 캐싱 (Private Cache)**: Google Chrome 내장 HTTP 디스크/메모리 캐시
-  2. **우리 프로그램 (Shared Proxy Cache)**: `integrated_https_proxy_bundle_v2.py` (선택적 HTTPS MITM + 업스트림 Keep-Alive 연결 풀링 + RFC 9111 TTL/304 조건부 재검증 + `Accept-Encoding` Vary 분리 + 동적 블랙리스트 제어)
+  2. **우리 프로그램 (Shared Proxy Cache)**: `LRUProxyServer.exe` (`integrated_https_proxy_bundle_v2.py` 기반 단일 실행파일 — 선택적 HTTPS MITM + 업스트림 Keep-Alive 연결 풀링 + RFC 9111 TTL/304 조건부 재검증 + `Accept-Encoding` Vary 분리 + 동적 블랙리스트 제어)
 - **실측 일시 / 환경**: 2026-12-19 / Windows 11 / Python 3.14 / Google Chrome (Headless CDP) / 대상 사이트 `https://docs.python.org/3/` (총 19개 리소스, 전 회차 실패 0건)
 - **원시 실측 데이터**: `out/week14/browser_vs_proxy_benchmark.json` (비교 참고: 13주차 데이터 `out/week13/docs_python_1212v2_cdp_benchmark.csv`)
 

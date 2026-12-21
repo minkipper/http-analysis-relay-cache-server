@@ -255,6 +255,7 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
                     "https_tls_sessions": 0,
                     "https_cache_hits": 0,
                     "https_cache_misses": 0,
+                    "https_revalidated_304": 0,
                     "https_policy_skipped": 0,
                 }
             )
@@ -292,6 +293,22 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
             self._stats["miss_latencies_ms"].append(round(latency_ms, 3))
             self._stats["handshake_rtts_ms"].append(round(handshake_rtt_ms, 3))
 
+    def record_https_revalidated_304(
+        self,
+        latency_ms: float,
+        byte_len: int,
+        handshake_rtt_ms: float = 0.0,
+    ) -> None:
+        with self.stats_lock:
+            self._stats["total_requests"] += 1
+            self._stats["cache_hits"] += 1
+            self._stats["https_cache_hits"] += 1
+            self._stats["cache_revalidated_304"] = self._stats.get("cache_revalidated_304", 0) + 1
+            self._stats["https_revalidated_304"] += 1
+            self._stats["saved_bytes"] += byte_len
+            self._stats["hit_latencies_ms"].append(round(latency_ms, 3))
+            self._stats["handshake_rtts_ms"].append(round(handshake_rtt_ms, 3))
+
     def get_benchmark_report(self) -> dict:
         report = super().get_benchmark_report()
         with self.stats_lock:
@@ -300,6 +317,7 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
             report["https_tls_sessions"] = self._stats["https_tls_sessions"]
             report["https_cache_hits"] = self._stats["https_cache_hits"]
             report["https_cache_misses"] = self._stats["https_cache_misses"]
+            report["https_revalidated_304"] = self._stats["https_revalidated_304"]
             report["https_policy_skipped"] = self._stats["https_policy_skipped"]
         if self.policy_obj is not None:
             report["cache_policy_stats"] = self.policy_obj.stats()
@@ -364,6 +382,7 @@ class PolicyTlsSession(tls_session.MitmSession):
             return False
 
         url = tls_session.https_key(host, port, path)
+        cache_key = cache_policy.vary_cache_key(url, head)
         client_keep_alive = (
             version.strip() == "HTTP/1.1"
             and tls_session._header_value(head, b"connection") != b"close"
@@ -375,10 +394,15 @@ class PolicyTlsSession(tls_session.MitmSession):
             else cache_policy.CacheDecision(False, "deny:cache_disabled")
         )
 
+        stale_cached = None
+        revalidation_injected = False
+        forward_head = head
+
         if cache_enabled and lookup_decision.allowed:
-            cached = server.sync.safe_cache_get(url)
-            if cached is not None:
-                out, keep = tls_session.for_client(cached, method, client_keep_alive)
+            cache_state, cached, entry_meta = server.sync.safe_cache_get_entry(cache_key)
+            if cache_state == "FRESH" and cached is not None:
+                aged = cache_policy.inject_age_header(cached, (entry_meta or {}).get("age", 0))
+                out, keep = tls_session.for_client(aged, method, client_keep_alive)
                 tls.sendall(out)
                 elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                 if hasattr(server.sync, "record_https_hit"):
@@ -387,9 +411,17 @@ class PolicyTlsSession(tls_session.MitmSession):
                     server.sync.record_hit(elapsed_ms, len(cached))
                 self._log(f"[HTTPS HIT ] {method} {url} ({elapsed_ms:.2f} ms)")
                 return keep
+            if cache_state == "STALE" and cached is not None:
+                stale_cached = cached
+                meta = entry_meta or {}
+                forward_head, revalidation_injected = cache_policy.add_conditional_headers(
+                    head,
+                    etag=meta.get("etag"),
+                    last_modified=meta.get("last_modified"),
+                )
 
         try:
-            response, rtt_ms = self._forward(host, port, head, body, method, path, version)
+            response, rtt_ms = self._forward(host, port, forward_head, body, method, path, version)
         except ssl.SSLCertVerificationError as exc:
             server.sync.record_error()
             self._log(f"[HTTPS] {host}: upstream certificate check failed ({exc.verify_message}) -> 502")
@@ -410,6 +442,31 @@ class PolicyTlsSession(tls_session.MitmSession):
             server.send_error(tls, 502, "Bad Gateway")
             return False
 
+        # STALE 조건부 재검증 -> 304 Not Modified 수신 시 기존 본문 + 최신 헤더 병합 반환
+        if (
+            revalidation_injected
+            and stale_cached is not None
+            and cache_policy.parse_status_code(response) == 304
+        ):
+            merged = cache_policy.merge_304_response(stale_cached, response)
+            new_meta = cache_policy.extract_cache_metadata(merged)
+            server.sync.safe_cache_put(
+                cache_key,
+                merged,
+                ttl=new_meta["ttl"],
+                etag=new_meta["etag"],
+                last_modified=new_meta["last_modified"],
+            )
+            out, keep = tls_session.for_client(merged, method, client_keep_alive)
+            tls.sendall(out)
+            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+            if hasattr(server.sync, "record_https_revalidated_304"):
+                server.sync.record_https_revalidated_304(elapsed_ms, len(stale_cached), rtt_ms)
+            else:
+                server.sync.record_hit(elapsed_ms, len(stale_cached))
+            self._log(f"[HTTPS 304 ] {method} {url} ({elapsed_ms:.2f} ms | revalidated)")
+            return keep
+
         policy_skipped = False
         reason_tag = lookup_decision.reason
         if cache_enabled:
@@ -422,10 +479,19 @@ class PolicyTlsSession(tls_session.MitmSession):
                 )
                 reason_tag = store_decision.reason
                 if store_decision.allowed:
-                    if not server.sync.safe_cache_put(url, response):
+                    put_meta = cache_policy.extract_cache_metadata(response)
+                    if not server.sync.safe_cache_put(
+                        cache_key,
+                        response,
+                        ttl=put_meta["ttl"],
+                        etag=put_meta["etag"],
+                        last_modified=put_meta["last_modified"],
+                    ):
                         server.sync.record_cache_rejected()
                         reason_tag = "deny:oversize"
                 else:
+                    if stale_cached is not None:
+                        server.sync.safe_cache_delete(cache_key)
                     policy_skipped = True
             else:
                 policy_skipped = True
@@ -1043,6 +1109,36 @@ def _start_rich_https_origin(cert_path: str, key_path: str):
         def do_GET(self):
             clean = self.path.split("?", 1)[0]
             calls[clean] = calls.get(clean, 0) + 1
+            if clean == "/ttl.css":
+                inm = (self.headers.get("If-None-Match") or "").strip()
+                if inm == '"css-v1"':
+                    self.send_response(304)
+                    self.send_header("ETag", '"css-v1"')
+                    self.send_header("Cache-Control", "public, max-age=600")
+                    self.end_headers()
+                    return
+                body = b"body { color: #0f0; }"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("ETag", '"css-v1"')
+                self.send_header("Cache-Control", "public, max-age=1")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if clean == "/vary.css":
+                ae = (self.headers.get("Accept-Encoding") or "identity").strip().lower()
+                body = f"/* ae={ae} */".encode("latin-1")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Cache-Control", "public, max-age=600")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if clean.endswith(".css"):
                 body = b"body { background: #111; color: #eee; }"
                 ctype = "text/css; charset=utf-8"
@@ -1253,6 +1349,84 @@ def run_all_self_tests() -> bool:
                     )
                 finally:
                     ctrl.stop()
+
+                # 8) HTTPS TTL 만료 + ETag 조건부 재검증 (MISS -> FRESH HIT -> sleep -> STALE 304 -> FRESH HIT)
+                _, s_ttl = tls_session._connect(pport, "localhost", oport, ca_file)
+                try:
+                    h_m1, b_m1 = _https_get_raw(s_ttl, "localhost", "/ttl.css")
+                    h_h1, b_h1 = _https_get_raw(s_ttl, "localhost", "/ttl.css")
+                    time.sleep(1.15)
+                    h_304, b_304 = _https_get_raw(s_ttl, "localhost", "/ttl.css")
+                    h_h2, b_h2 = _https_get_raw(s_ttl, "localhost", "/ttl.css")
+                finally:
+                    s_ttl.close()
+                rep_ttl = srv.sync.get_benchmark_report()
+                check(
+                    "8. TTL 만료 + ETag 조건부 재검증(304 Not Modified -> 200 OK 복원 및 TTL 연장)",
+                    b"200 OK" in h_m1
+                    and b"200 OK" in h_h1
+                    and b"Age:" in h_h1
+                    and b"200 OK" in h_304
+                    and b_304 == b_m1
+                    and b"200 OK" in h_h2
+                    and b_h2 == b_m1
+                    and calls.get("/ttl.css") == 2
+                    and rep_ttl.get("https_revalidated_304", 0) >= 1,
+                )
+
+                # 9) proxy.recv_request() Transfer-Encoding: chunked 요청 본문 수신 및 불완전 요청 거부
+                c_ok_a, c_ok_b = socket.socketpair()
+                try:
+                    c_ok_a.sendall(
+                        b"POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+                    )
+                    c_ok_a.shutdown(socket.SHUT_WR)
+                    req_h, req_b = proxy.recv_request(c_ok_b)
+                finally:
+                    c_ok_a.close()
+                    c_ok_b.close()
+
+                c_bad_a, c_bad_b = socket.socketpair()
+                bad_chunked_rejected = False
+                try:
+                    c_bad_a.sendall(
+                        b"POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        b"5\r\nhel"
+                    )
+                    c_bad_a.shutdown(socket.SHUT_WR)
+                    try:
+                        proxy.recv_request(c_bad_b)
+                    except ValueError:
+                        bad_chunked_rejected = True
+                finally:
+                    c_bad_a.close()
+                    c_bad_b.close()
+                check(
+                    "9. 요청 측 Transfer-Encoding: chunked 정상 수신 및 불완전 chunked 거부",
+                    b"POST /upload HTTP/1.1" in req_h
+                    and req_b == b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+                    and bad_chunked_rejected,
+                )
+
+                # 10) Accept-Encoding (Vary) 캐시 키 분리 E2E (gzip vs br 분리, 순서 무관 동일 적중)
+                _, s_vary = tls_session._connect(pport, "localhost", oport, ca_file)
+                try:
+                    _, b_gz1 = _https_get_raw(s_vary, "localhost", "/vary.css", "Accept-Encoding: gzip\r\n")
+                    _, b_br1 = _https_get_raw(s_vary, "localhost", "/vary.css", "Accept-Encoding: br\r\n")
+                    _, b_gz2 = _https_get_raw(s_vary, "localhost", "/vary.css", "Accept-Encoding: gzip\r\n")
+                    _, b_mix1 = _https_get_raw(s_vary, "localhost", "/vary.css", "Accept-Encoding: gzip, br\r\n")
+                    _, b_mix2 = _https_get_raw(s_vary, "localhost", "/vary.css", "Accept-Encoding: br, gzip\r\n")
+                finally:
+                    s_vary.close()
+                check(
+                    "10. Accept-Encoding(Vary) 캐시 키 분리: gzip/br 격리 및 순서 무관 HIT",
+                    b_gz1 == b"/* ae=gzip */"
+                    and b_br1 == b"/* ae=br */"
+                    and b_gz2 == b_gz1
+                    and b_mix2 == b_mix1
+                    and calls.get("/vary.css") == 3,
+                )
             finally:
                 srv.stop()
                 origin.shutdown()
@@ -1943,14 +2117,19 @@ def main() -> None:
     control_proc = None
     if os.name == "nt" and not args.quiet and not args.no_control_console:
         try:
-            control_proc = subprocess.Popen(
-                [
+            control_cmd = (
+                [sys.executable, "--control-console", "--control-port", str(control_port)]
+                if getattr(sys, "frozen", False)
+                else [
                     sys.executable,
                     os.path.abspath(__file__),
                     "--control-console",
                     "--control-port",
                     str(control_port),
-                ],
+                ]
+            )
+            control_proc = subprocess.Popen(
+                control_cmd,
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
             print(f"Control Console : launched in new terminal window (RPC port {control_port})")

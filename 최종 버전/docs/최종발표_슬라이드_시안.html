@@ -1,0 +1,2195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CACHE_COW — 멀티스레드 HTTP/HTTPS 프록시 및 LRU 캐싱 서버 최종 발표 슬라이드</title>
+  <style>
+    /* ================================
+       Design System & Print Layout
+       Exact 16:9 Canvas (1280 x 720)
+    ================================= */
+    :root {
+      --bg-page: #0b1120;
+      --slide-bg: #f8fafc;
+      --card-bg: #ffffff;
+      --navy: #0f172a;
+      --navy-soft: #1e293b;
+      --slate: #475569;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --blue: #2563eb;
+      --blue-dark: #1d4ed8;
+      --blue-soft: #eff6ff;
+      --blue-mid: #bfdbfe;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-mid: #a7f3d0;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-mid: #fde68a;
+      --rose: #dc2626;
+      --rose-soft: #fef2f2;
+      --violet: #7c3aed;
+      --violet-soft: #f5f3ff;
+      --font-sans: "Noto Sans KR", "Malgun Gothic", "Segoe UI", -apple-system, sans-serif;
+      --font-mono: "Consolas", "Courier New", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    html, body {
+      font-family: var(--font-sans);
+      background: var(--bg-page);
+      color: var(--navy);
+      line-height: 1.45;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+
+    .dark-code code {
+      background: rgba(148, 163, 184, 0.22);
+      color: #bae6fd;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+
+    /* Screen presentation mode */
+    .deck {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      padding: 28px 20px 84px;
+    }
+
+    .slide {
+      width: 1280px;
+      height: 720px;
+      background: var(--slide-bg);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      border-radius: 6px;
+    }
+
+    /* Print / PDF Exact 16:9 Full-Bleed */
+    @page {
+      size: 13.333in 7.5in;
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        background: #ffffff;
+        width: 13.333in;
+        height: 7.5in;
+      }
+      .deck {
+        display: block;
+        padding: 0;
+        gap: 0;
+      }
+      .slide {
+        width: 13.333in;
+        height: 7.5in;
+        border-radius: 0;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .slide:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .nav-bar {
+        display: none !important;
+      }
+    }
+
+    /* ================================
+       Shared Slide Header & Footer
+    ================================= */
+    .slide-header {
+      padding: 26px 44px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 1.5px solid var(--border);
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .header-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kicker {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--blue);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .kicker-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--blue);
+      display: inline-block;
+    }
+
+    .slide-title {
+      font-size: 25px;
+      font-weight: 800;
+      color: var(--navy);
+      letter-spacing: -0.025em;
+      line-height: 1.22;
+    }
+
+    .header-tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--slate);
+      background: var(--slide-bg);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .slide-body {
+      flex: 1;
+      padding: 20px 44px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .slide-footer {
+      height: 36px;
+      padding: 0 44px;
+      border-top: 1px solid var(--border);
+      background: #ffffff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .slide-footer .page-num {
+      font-weight: 700;
+      color: var(--navy-soft);
+      font-family: var(--font-mono);
+    }
+
+    /* ================================
+       Common Components
+    ================================= */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; }
+    .grid-60-40 { display: grid; grid-template-columns: 1.48fr 1fr; gap: 18px; }
+    .grid-55-45 { display: grid; grid-template-columns: 1.22fr 1fr; gap: 18px; }
+    .grid-45-55 { display: grid; grid-template-columns: 1fr 1.22fr; gap: 18px; }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 15px 17px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-accent-blue { border-top: 3.5px solid var(--blue); }
+    .card-accent-emerald { border-top: 3.5px solid var(--emerald); }
+    .card-accent-amber { border-top: 3.5px solid var(--amber); }
+    .card-accent-rose { border-top: 3.5px solid var(--rose); }
+    .card-accent-violet { border-top: 3.5px solid var(--violet); }
+    .card-accent-navy { border-top: 3.5px solid var(--navy); }
+
+    .card-title {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--navy);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2.5px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge-blue { background: var(--blue-soft); color: var(--blue-dark); border: 1px solid var(--blue-mid); }
+    .badge-emerald { background: var(--emerald-soft); color: #047857; border: 1px solid var(--emerald-mid); }
+    .badge-amber { background: var(--amber-soft); color: #b45309; border: 1px solid var(--amber-mid); }
+    .badge-rose { background: var(--rose-soft); color: #b91c1c; border: 1px solid #fecaca; }
+    .badge-violet { background: var(--violet-soft); color: #6d28d9; border: 1px solid #ddd6fe; }
+    .badge-slate { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+
+    .kpi-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.02em;
+    }
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--slate);
+    }
+
+    .text-blue { color: var(--blue); }
+    .text-emerald { color: var(--emerald); }
+    .text-amber { color: var(--amber); }
+    .text-rose { color: var(--rose); }
+    .text-violet { color: var(--violet); }
+    .text-navy { color: var(--navy); }
+
+    ul.clean-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12.6px;
+      color: #334155;
+    }
+    ul.clean-list li {
+      position: relative;
+      padding-left: 14px;
+      line-height: 1.44;
+    }
+    ul.clean-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      background: var(--blue);
+    }
+    ul.clean-list.emerald li::before { background: var(--emerald); }
+    ul.clean-list.amber li::before { background: var(--amber); }
+    ul.clean-list.rose li::before { background: var(--rose); }
+    ul.clean-list.violet li::before { background: var(--violet); }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
+    }
+
+    .callout {
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 12.6px;
+      line-height: 1.48;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .callout-blue {
+      background: var(--blue-soft);
+      border: 1px solid var(--blue-mid);
+      border-left: 4.5px solid var(--blue);
+      color: #1e3a8a;
+    }
+    .callout-emerald {
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-mid);
+      border-left: 4.5px solid var(--emerald);
+      color: #065f46;
+    }
+    .callout-amber {
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-mid);
+      border-left: 4.5px solid var(--amber);
+      color: #78350f;
+    }
+    .callout-navy {
+      background: var(--navy);
+      color: #f1f5f9;
+      border-left: 4.5px solid #38bdf8;
+    }
+
+    /* Tables */
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.7px;
+      background: #ffffff;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    table.data-table th {
+      background: #f1f5f9;
+      color: var(--navy);
+      font-weight: 800;
+      text-align: left;
+      padding: 7.5px 10px;
+      border-bottom: 1.5px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    table.data-table td {
+      padding: 6.5px 10px;
+      border-bottom: 1px solid var(--border);
+      color: #334155;
+      vertical-align: middle;
+    }
+    table.data-table tr:last-child td { border-bottom: none; }
+    table.data-table tr.row-highlight td {
+      background: #ecfdf5;
+      color: #064e3b;
+      font-weight: 700;
+    }
+    table.data-table tr.row-blue td {
+      background: #eff6ff;
+      color: #1e3a8a;
+      font-weight: 700;
+    }
+    table.data-table tr.row-warn td {
+      background: #fef2f2;
+      color: #991b1b;
+    }
+    .num { text-align: right !important; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .center { text-align: center !important; }
+
+    /* ================================
+       Slide 1: Editorial Dark Cover
+    ================================= */
+    .slide-cover {
+      background: linear-gradient(135deg, #0b132b 0%, #0f172a 52%, #172554 100%);
+      color: #f8fafc;
+      padding: 46px 56px 38px;
+      justify-content: space-between;
+    }
+    .cover-grid-bg {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+    }
+    .cover-glow {
+      position: absolute;
+      right: -120px;
+      top: -120px;
+      width: 540px;
+      height: 540px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(37, 99, 235, 0.28) 0%, rgba(15, 23, 42, 0) 70%);
+      pointer-events: none;
+    }
+    .cover-top {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .cover-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #93c5fd;
+      background: rgba(37, 99, 235, 0.18);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      padding: 6px 14px;
+      border-radius: 999px;
+    }
+    .cover-meta-right {
+      font-size: 12.5px;
+      color: #94a3b8;
+      font-weight: 600;
+    }
+    .cover-center {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 1020px;
+    }
+    .cover-title {
+      font-size: 42px;
+      font-weight: 900;
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+    }
+    .cover-title span {
+      color: #60a5fa;
+    }
+    .cover-subtitle {
+      font-size: 17px;
+      color: #cbd5e1;
+      font-weight: 400;
+      line-height: 1.5;
+      max-width: 880px;
+    }
+    .cover-tech-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin-top: 4px;
+    }
+    .tech-chip {
+      font-size: 11.8px;
+      font-weight: 600;
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+    }
+    .cover-kpis {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+    .cover-kpi {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-top: 3px solid #38bdf8;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .cover-kpi.em { border-top-color: #34d399; }
+    .cover-kpi.am { border-top-color: #fbbf24; }
+    .cover-kpi.vi { border-top-color: #a78bfa; }
+    .cover-kpi-num {
+      font-size: 27px;
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: -0.02em;
+      font-family: var(--font-mono);
+    }
+    .cover-kpi-lbl {
+      font-size: 11.5px;
+      color: #94a3b8;
+      margin-top: 3px;
+      line-height: 1.35;
+    }
+    .cover-bottom {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 14px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+
+    /* ================================
+       Screen-Only Floating Navigation
+    ================================= */
+    .nav-bar {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      z-index: 9999;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+    }
+    .nav-bar button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      padding: 4px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: var(--font-sans);
+    }
+    .nav-bar button:hover { background: #334155; }
+    .nav-counter { font-family: var(--font-mono); font-weight: 700; color: #7dd3fc; }
+  </style>
+</head>
+<body>
+
+<div class="deck" id="deck">
+
+  <!-- =========================================================
+       SLIDE 01: COVER
+  ========================================================== -->
+  <section class="slide slide-cover">
+    <div class="cover-grid-bg"></div>
+    <div class="cover-glow"></div>
+
+    <div class="cover-top">
+      <div class="cover-pill">COMPUTER NETWORKS · FINAL PRESENTATION</div>
+      <div class="cover-meta-right">2026-12 · Final Measurement &amp; Architecture Report</div>
+    </div>
+
+    <div class="cover-center">
+      <h1 class="cover-title">
+        멀티스레드 기반 고성능 <span>HTTP/HTTPS 프록시</span><br />
+        및 <span>LRU 캐싱 서버</span> 구현과 실측 평가
+      </h1>
+      <p class="cover-subtitle">
+        순수 Python 소켓으로 밑바닥부터 설계한 O(1) 바이트 기반 LRU 엔진, 선택적 HTTPS MITM,
+        RFC 9111 TTL·304 재검증, 업스트림 TLS 연결 풀링의 구현과 Chrome CDP·Wireshark 정량 검증
+      </p>
+      <div class="cover-tech-row">
+        <span class="tech-chip">Python 3.14 Stdlib (socket·ssl·threading)</span>
+        <span class="tech-chip">O(1) HashMap + Doubly Linked List</span>
+        <span class="tech-chip">Selective HTTPS MITM (PKI + Never-MITM)</span>
+        <span class="tech-chip">RFC 9111 TTL / 304 / Vary</span>
+        <span class="tech-chip">Upstream Keep-Alive Pool</span>
+        <span class="tech-chip">Standalone EXE · LRUProxyServer.exe (8.58 MB)</span>
+      </div>
+    </div>
+
+    <div class="cover-kpis">
+      <div class="cover-kpi">
+        <div class="cover-kpi-num">6.97×</div>
+        <div class="cover-kpi-lbl">해외 HTTP 사이트 로딩 가속<br />13.43s → 1.93s (-85.65%)</div>
+      </div>
+      <div class="cover-kpi em">
+        <div class="cover-kpi-num">87.63 ms</div>
+        <div class="cover-kpi-lbl">L1+L2 하이브리드 HTTPS 최단 Load<br />브라우저 단독 대비 6.0% 단축</div>
+      </div>
+      <div class="cover-kpi am">
+        <div class="cover-kpi-num">92.11%</div>
+        <div class="cover-kpi-lbl">업스트림 TLS 풀 재사용률<br />304 재검증 161.7 KB 절감</div>
+      </div>
+      <div class="cover-kpi vi">
+        <div class="cover-kpi-num">96 / 96</div>
+        <div class="cover-kpi-lbl">통합·단위 자동 회귀 테스트 통과<br />Wireshark HIT 원 서버 0 pkts</div>
+      </div>
+    </div>
+
+    <div class="cover-bottom">
+      <div><strong>팀명:</strong> CACHE_COW &nbsp;|&nbsp; <strong>팀원 (4인):</strong> 역할 A·① / 역할 B·② / 역할 C·③ / 역할 D·④</div>
+      <div style="font-family: var(--font-mono); color: #93c5fd;">github.com/minkipper/http-analysis-relay-cache-server</div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 02: 1. THE PROBLEM
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>01 · THE PROBLEM</div>
+        <h2 class="slide-title">브라우저 캐시가 있는데도 공유 프록시 캐시(L2)가 필요한 이유</h2>
+      </div>
+      <span class="header-tag">문제 정의 &amp; 핵심 질문</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-3" style="flex: 1;">
+        <!-- Problem 1 -->
+        <div class="card card-accent-rose">
+          <div class="card-title">
+            <span>① 원거리 중복 전송과 RTT 병목</span>
+            <span class="badge badge-rose">지연·대역폭</span>
+          </div>
+          <ul class="clean-list rose">
+            <li>현대 웹페이지는 수십~수백 개의 정적 자산(이미지·CSS·JS)을 매 접속마다 반복 요청한다.</li>
+            <li>해외 원 서버(예: 노르웨이 <code>arngren.net</code>)는 <strong>TCP 3-way Handshake RTT만 ~341 ms</strong>에 달해 205개 리소스 로딩에 <strong>13.43초</strong>가 소요된다.</li>
+            <li>학교 실습실·사내망처럼 다수 사용자가 동일 문서·강의 자료를 열람할 때 외부 WAN 대역폭이 중복 소비된다.</li>
+          </ul>
+          <div style="margin-top: auto; background: var(--rose-soft); border-radius: 7px; padding: 9px 11px; font-size: 11.5px; color: #991b1b;">
+            <strong>현상:</strong> 매 요청마다 외부 WAN 왕복 + 중복 본문 다운로드 발생
+          </div>
+        </div>
+
+        <!-- Problem 2 -->
+        <div class="card card-accent-amber">
+          <div class="card-title">
+            <span>② 브라우저 캐시(L1)의 고립 한계</span>
+            <span class="badge badge-amber">Private Cache</span>
+          </div>
+          <ul class="clean-list amber">
+            <li>Chrome 내장 캐시는 RFC 9111 <strong>사설 캐시(Private Cache)</strong>로 단일 사용자·단일 프로필에 완전히 고립된다.</li>
+            <li><strong>신규 사용자·시크릿 탭·다른 기기</strong>가 접속하면 디스크 캐시 적중률이 <strong>0 / 19 (0%)</strong>로 무력화된다.</li>
+            <li>브라우저 단독 구조에서는 중앙 유해 도메인 차단(<code>403</code>)이나 실시간 트래픽·적중률 관측이 불가능하다.</li>
+          </ul>
+          <div style="margin-top: auto; background: var(--amber-soft); border-radius: 7px; padding: 9px 11px; font-size: 11.5px; color: #92400e;">
+            <strong>한계:</strong> 사용자 간 공유 불가 + 중앙 보안 정책·관측 부재
+          </div>
+        </div>
+
+        <!-- Problem 3 -->
+        <div class="card card-accent-blue">
+          <div class="card-title">
+            <span>③ HTTPS·일관성·재연결 딜레마</span>
+            <span class="badge badge-blue">프로토콜 난제</span>
+          </div>
+          <ul class="clean-list">
+            <li><strong>HTTPS 암호화:</strong> 일반 <code>CONNECT</code> 터널은 내용을 볼 수 없어 캐싱 불가. 반면 전면 복호화는 금융·로그인 보안 침해 위험.</li>
+            <li><strong>성능 vs 최신성:</strong> 만료 없는 영구 캐시는 빠르지만 원 서버 변경 시 <strong>구버전(Stale)</strong> 반환 위험.</li>
+            <li><strong>연결 비용:</strong> 매 요청 <code>Connection: close</code>는 TCP+TLS 재수립을 유발해 1차 접속(Cold)을 2배 이상 지연시킴.</li>
+          </ul>
+          <div style="margin-top: auto; background: var(--blue-soft); border-radius: 7px; padding: 9px 11px; font-size: 11.5px; color: #1e40af;">
+            <strong>과제:</strong> 보안·최신성·속도를 동시에 만족하는 L2 아키텍처 필요
+          </div>
+        </div>
+      </div>
+
+      <!-- Research Question Banner -->
+      <div class="callout callout-navy" style="padding: 14px 20px;">
+        <div style="background: rgba(56,189,248,0.18); color: #7dd3fc; font-weight: 800; font-size: 12px; padding: 6px 12px; border-radius: 6px; white-space: nowrap; font-family: var(--font-mono);">CORE QUESTION</div>
+        <div style="font-size: 13.5px; line-height: 1.5;">
+          <strong>"순수 Python 표준 소켓만으로 <span style="color:#7dd3fc;">보안(선택적 MITM·차단)</span>, <span style="color:#6ee7b7;">일관성(RFC 9111 TTL·304)</span>, <span style="color:#fcd34d;">고성능(멀티스레드·O(1) LRU·TLS 풀링)</span>을 모두 갖춘 공유 프록시(L2)를 구현하면, 실제 브라우저 환경(L1) 대비 어떤 정량적 가치를 입증할 수 있는가?"</strong>
+        </div>
+      </div>
+
+      <!-- Compact Private vs Shared Comparison Strip -->
+      <div class="grid-4" style="gap: 12px;">
+        <div class="kpi-card">
+          <div class="kpi-label">구현 제약 조건</div>
+          <div class="kpi-val text-navy" style="font-size: 18px;">순수 Python Stdlib</div>
+          <div class="kpi-sub"><code>socket</code> · <code>ssl</code> · <code>threading</code> 전용</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">보안 설계 원칙</div>
+          <div class="kpi-val text-blue" style="font-size: 18px;">Allowlist + Never-MITM</div>
+          <div class="kpi-sub">민감·비대상 도메인은 L4 터널 통과</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">표준 정합성 목표</div>
+          <div class="kpi-val text-emerald" style="font-size: 18px;">RFC 9111 준수</div>
+          <div class="kpi-sub">TTL · 304 병합 · Vary · chunked</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">최종 검증 기준</div>
+          <div class="kpi-val text-violet" style="font-size: 18px;">실전 Chrome + PCAP</div>
+          <div class="kpi-sub">자동화 96항목 + 실외 사이트 실측</div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">02 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 03: 2. WHAT WE BUILT — ARCHITECTURE & 8 MODULES
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>02 · WHAT WE BUILT — SYSTEM ARCHITECTURE</div>
+        <h2 class="slide-title">8개 모듈 통합 아키텍처 및 End-to-End 요청 처리 파이프라인</h2>
+      </div>
+      <span class="header-tag">단일 실행파일 · LRUProxyServer.exe (8.58 MB)</span>
+    </header>
+
+    <div class="slide-body">
+      <!-- Architecture SVG Diagram -->
+      <div class="card" style="padding: 12px 14px;">
+        <svg viewBox="0 0 1164 292" width="100%" height="266" xmlns="http://www.w3.org/2000/svg" style="display:block;">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+            </marker>
+            <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+            </marker>
+            <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+            </marker>
+            <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+            </marker>
+          </defs>
+
+          <!-- Background Proxy Boundary -->
+          <rect x="148" y="8" width="844" height="276" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="6,4"/>
+          <text x="164" y="28" fill="#1e293b" font-size="12" font-weight="800" font-family="Noto Sans KR, Malgun Gothic, sans-serif">UnifiedHttpsProxyServer (127.0.0.1:8888 · Python Stdlib)</text>
+
+          <!-- Client Box -->
+          <rect x="8" y="96" width="114" height="86" rx="9" fill="#0f172a"/>
+          <text x="65" y="126" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="800">Client / Chrome</text>
+          <text x="65" y="145" text-anchor="middle" fill="#93c5fd" font-size="10.5">HTTP / CONNECT</text>
+          <text x="65" y="162" text-anchor="middle" fill="#cbd5e1" font-size="10">L1 Private Cache</text>
+
+          <!-- Arrow Client -> Concurrency -->
+          <line x1="122" y1="139" x2="162" y2="139" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Stage 1: Concurrency & Parser -->
+          <rect x="166" y="72" width="144" height="134" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+          <rect x="166" y="72" width="144" height="26" rx="9" fill="#2563eb"/>
+          <rect x="166" y="88" width="144" height="10" fill="#2563eb"/>
+          <text x="238" y="89" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">1. 진입 · 파싱 · 필터</text>
+          <text x="238" y="116" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">BoundedSemaphore(64)</text>
+          <text x="238" y="133" text-anchor="middle" fill="#475569" font-size="10">워커 스레드 병렬 수신</text>
+          <line x1="180" y1="145" x2="296" y2="145" stroke="#e2e8f0" stroke-width="1"/>
+          <text x="238" y="162" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">정규화 블랙리스트</text>
+          <text x="238" y="178" text-anchor="middle" fill="#475569" font-size="9.5">대소문자·www.·끝점 정규화</text>
+          <text x="238" y="194" text-anchor="middle" fill="#dc2626" font-size="10" font-weight="700">유해 도메인 → 403 차단</text>
+
+          <!-- Blocked 403 Box -->
+          <rect x="180" y="228" width="116" height="40" rx="7" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+          <text x="238" y="246" text-anchor="middle" fill="#b91c1c" font-size="11" font-weight="800">403 Forbidden</text>
+          <text x="238" y="260" text-anchor="middle" fill="#991b1b" font-size="9.5">원 서버 접속 0건</text>
+          <line x1="238" y1="206" x2="238" y2="225" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-rose)"/>
+
+          <!-- Arrow 1 -> Security Gate -->
+          <line x1="310" y1="139" x2="342" y2="139" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Stage 2: Security Branch -->
+          <rect x="346" y="44" width="154" height="78" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+          <text x="423" y="64" text-anchor="middle" fill="#92400e" font-size="11" font-weight="800">비대상 / Never-MITM</text>
+          <text x="423" y="81" text-anchor="middle" fill="#78350f" font-size="10">은행·정부·accounts.google</text>
+          <text x="423" y="97" text-anchor="middle" fill="#b45309" font-size="10.5" font-weight="700">→ L4 암호화 CONNECT 터널</text>
+          <text x="423" y="112" text-anchor="middle" fill="#78350f" font-size="9.5">(복호화 없음 · select 양방향)</text>
+
+          <rect x="346" y="140" width="154" height="126" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+          <text x="423" y="160" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="800">2. 선택적 HTTPS MITM</text>
+          <text x="423" y="177" text-anchor="middle" fill="#1e3a8a" font-size="10">Allowlist 지정 도메인 + HTTP</text>
+          <text x="423" y="195" text-anchor="middle" fill="#334155" font-size="10">• pki.py: 온디맨드 SAN 인증서</text>
+          <text x="423" y="211" text-anchor="middle" fill="#334155" font-size="10">• ALPN http/1.1 + Keep-Alive</text>
+          <text x="423" y="227" text-anchor="middle" fill="#334155" font-size="10">• Vary: Accept-Encoding 키 분리</text>
+          <text x="423" y="243" text-anchor="middle" fill="#334155" font-size="10">• 원 서버 인증서 검증(실패 502)</text>
+
+          <!-- Branch arrows from 1 to Top/Bottom -->
+          <path d="M 326 139 L 326 83 L 343 83" fill="none" stroke="#d97706" stroke-width="1.7" marker-end="url(#arr)"/>
+          <path d="M 326 139 L 326 196 L 343 196" fill="none" stroke="#2563eb" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+
+          <!-- Tunnel direct line to Origin -->
+          <path d="M 500 83 L 998 83 L 998 118 L 1030 118" fill="none" stroke="#d97706" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr)"/>
+          <text x="742" y="75" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">암호화 그대로 투명 중계 (Zero Inspection)</text>
+
+          <!-- Arrow 2 -> LRU Cache + RFC 9111 -->
+          <line x1="500" y1="202" x2="534" y2="202" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+          <!-- Stage 3: LRU Cache & RFC 9111 Policy -->
+          <rect x="538" y="114" width="222" height="156" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+          <rect x="538" y="114" width="222" height="26" rx="9" fill="#059669"/>
+          <rect x="538" y="130" width="222" height="10" fill="#059669"/>
+          <text x="649" y="131" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">3. O(1) LRU 캐시 · RFC 9111 정책</text>
+          <text x="649" y="157" text-anchor="middle" fill="#065f46" font-size="10.5" font-weight="800">FRESH HIT → 즉시 반환 (0.12~0.15ms)</text>
+          <text x="649" y="172" text-anchor="middle" fill="#047857" font-size="9.5">Age 헤더 갱신 · 원 서버 패킷 0건</text>
+          <line x1="552" y1="182" x2="746" y2="182" stroke="#a7f3d0" stroke-width="1"/>
+          <text x="649" y="198" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700">STALE → If-None-Match 재검증</text>
+          <text x="649" y="213" text-anchor="middle" fill="#334155" font-size="9.5">304 수신 시 헤더 병합·TTL 연장·200 복원</text>
+          <line x1="552" y1="223" x2="746" y2="223" stroke="#a7f3d0" stroke-width="1"/>
+          <text x="649" y="239" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700">MISS / 정적 MIME·공유 정책 검사</text>
+          <text x="649" y="255" text-anchor="middle" fill="#475569" font-size="9.5">private·Set-Cookie·/login·민감쿼리 자동 제외</text>
+
+          <!-- Arrow 3 -> Upstream Pool -->
+          <line x1="760" y1="196" x2="794" y2="196" stroke="#059669" stroke-width="2" marker-end="url(#arr-em)"/>
+          <text x="777" y="187" text-anchor="middle" fill="#475569" font-size="9" font-weight="700">MISS/304</text>
+
+          <!-- Stage 4: Upstream Pool + Dual Console -->
+          <rect x="798" y="114" width="176" height="90" rx="9" fill="#ffffff" stroke="#7c3aed" stroke-width="1.8"/>
+          <rect x="798" y="114" width="176" height="25" rx="9" fill="#7c3aed"/>
+          <rect x="798" y="129" width="176" height="10" fill="#7c3aed"/>
+          <text x="886" y="131" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="800">4. 업스트림 연결 풀</text>
+          <text x="886" y="155" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700">UpstreamHttp / TlsPool</text>
+          <text x="886" y="171" text-anchor="middle" fill="#475569" font-size="9.5">Keep-Alive 소켓 재사용</text>
+          <text x="886" y="187" text-anchor="middle" fill="#6d28d9" font-size="10" font-weight="700">재사용률 최대 92.11%</text>
+
+          <!-- Dual Console Box -->
+          <rect x="798" y="216" width="176" height="54" rx="8" fill="#0f172a"/>
+          <text x="886" y="236" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-weight="800">듀얼 콘솔 (ControlServer)</text>
+          <text x="886" y="253" text-anchor="middle" fill="#cbd5e1" font-size="9.5">LiveDashboard · block/clear RPC</text>
+
+          <!-- Arrow Pool -> Origin -->
+          <line x1="974" y1="158" x2="1030" y2="158" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Origin Server Box -->
+          <rect x="1034" y="96" width="122" height="86" rx="9" fill="#0f172a"/>
+          <text x="1095" y="126" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="800">Origin Server</text>
+          <text x="1095" y="145" text-anchor="middle" fill="#6ee7b7" font-size="10.5">HTTP :80 / HTTPS :443</text>
+          <text x="1095" y="162" text-anchor="middle" fill="#cbd5e1" font-size="10">arngren / docs.python</text>
+        </svg>
+      </div>
+
+      <!-- 4-Member x 2-Phase Module Matrix -->
+      <div class="grid-4" style="flex: 1;">
+        <div class="card card-accent-blue" style="padding: 12px 14px; gap: 5px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>역할 A + ①</span>
+            <span class="badge badge-blue">소켓 · PKI</span>
+          </div>
+          <div style="font-size: 11px; font-family: var(--font-mono); color: var(--blue-dark); font-weight: 700;">proxy.py · pki.py</div>
+          <ul class="clean-list" style="font-size: 11.4px; gap: 4px;">
+            <li>HTTP/1.1 <code>Content-Length</code>·요청/응답 <code>chunked</code> 프레이밍, <code>select()</code> CONNECT 터널</li>
+            <li>사설 Root CA(RSA-2048) 및 호스트별 397일 SAN 인증서 온디맨드 발급·캐싱</li>
+          </ul>
+        </div>
+
+        <div class="card card-accent-violet" style="padding: 12px 14px; gap: 5px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>역할 B + ②</span>
+            <span class="badge badge-violet">파서 · TLS</span>
+          </div>
+          <div style="font-size: 11px; font-family: var(--font-mono); color: var(--violet); font-weight: 700;">http_parser.py · tls_session.py</div>
+          <ul class="clean-list violet" style="font-size: 11.4px; gap: 4px;">
+            <li>원시 바이트 요청 파싱 및 O(1) <code>set</code> 블랙리스트 필터</li>
+            <li>ALPN <code>http/1.1</code> 고정, Keep-Alive(100 req/conn), 원 서버 인증서 검증(<code>502</code>), <code>UpstreamTlsPool</code></li>
+          </ul>
+        </div>
+
+        <div class="card card-accent-emerald" style="padding: 12px 14px; gap: 5px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>역할 C + ③</span>
+            <span class="badge badge-emerald">LRU · RFC 9111</span>
+          </div>
+          <div style="font-size: 11px; font-family: var(--font-mono); color: var(--emerald); font-weight: 700;">lru_cache.py · cache_policy.py</div>
+          <ul class="clean-list emerald" style="font-size: 11.4px; gap: 4px;">
+            <li>해시맵+이중연결리스트 O(1) 바이트 기반 LRU, <code>FRESH/STALE/MISS</code> 상태 판별</li>
+            <li>Allowlist+<code>Never-MITM</code>, TTL 계산, <code>304</code> 헤더 병합, <code>Vary: Accept-Encoding</code> 격리</li>
+          </ul>
+        </div>
+
+        <div class="card card-accent-amber" style="padding: 12px 14px; gap: 5px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>역할 D + ④</span>
+            <span class="badge badge-amber">동시성 · 통합</span>
+          </div>
+          <div style="font-size: 11px; font-family: var(--font-mono); color: var(--amber); font-weight: 700;">role_d_concurrency · integrated_https</div>
+          <ul class="clean-list amber" style="font-size: 11.4px; gap: 4px;">
+            <li><code>BoundedSemaphore(64)</code>·이중 Lock 동기화·<code>UpstreamHttpPool</code>·Graceful Shutdown</li>
+            <li>듀얼 콘솔(<code>LiveDashboard</code>·<code>ControlServer</code>), CA 등록, 단일 실행파일 <code>LRUProxyServer.exe</code></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">03 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 04: 2. WHAT WE BUILT — O(1) LRU & CONCURRENCY
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>02 · WHAT WE BUILT — CORE ENGINE ①</div>
+        <h2 class="slide-title">O(1) 바이트 기반 LRU 캐시 자료구조 및 Lock 동시성 설계</h2>
+      </div>
+      <span class="header-tag">lru_cache.py · role_d_concurrency.py</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-55-45" style="flex: 1;">
+        <!-- Left: LRU Structure Visual -->
+        <div class="card card-accent-blue" style="justify-content: space-between;">
+          <div class="card-title">
+            <span>HashMap + Doubly Linked List (O(1) 조회·갱신·축출)</span>
+            <span class="badge badge-blue">__slots__ 메모리 최적화</span>
+          </div>
+
+          <svg viewBox="0 0 600 250" width="100%" height="236" xmlns="http://www.w3.org/2000/svg">
+            <!-- Layer 1: HashMap -->
+            <rect x="8" y="8" width="584" height="72" rx="9" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.4"/>
+            <text x="20" y="26" fill="#1d4ed8" font-size="11" font-weight="800">1층: HashMap (dict) — O(1) 키 탐색  |  key = normalized_url + "|ae=br,deflate,gzip"</text>
+
+            <rect x="22" y="36" width="166" height="32" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.4"/>
+            <text x="105" y="56" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700" font-family="Consolas, monospace">pydoctheme.css|ae=br</text>
+
+            <rect x="212" y="36" width="166" height="32" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.4"/>
+            <text x="295" y="56" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700" font-family="Consolas, monospace">searchtools.js|ae=br</text>
+
+            <rect x="402" y="36" width="174" height="32" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.4"/>
+            <text x="489" y="56" text-anchor="middle" fill="#991b1b" font-size="10.5" font-weight="700" font-family="Consolas, monospace">old_logo.svg|ae=gzip</text>
+
+            <!-- Pointer Lines down to DLL -->
+            <line x1="105" y1="68" x2="178" y2="118" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="4,2"/>
+            <line x1="295" y1="68" x2="314" y2="118" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="4,2"/>
+            <line x1="489" y1="68" x2="450" y2="118" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4,2"/>
+
+            <!-- Layer 2: DLL -->
+            <rect x="8" y="96" width="584" height="146" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+            <text x="20" y="114" fill="#0f172a" font-size="11" font-weight="800">2층: Doubly Linked List — HEAD/TAIL 센티넬로 빈 리스트 예외 제거 &amp; O(1) 포인터 교체</text>
+
+            <!-- HEAD Sentinel -->
+            <rect x="20" y="132" width="66" height="62" rx="7" fill="#0f172a"/>
+            <text x="53" y="159" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">HEAD</text>
+            <text x="53" y="176" text-anchor="middle" fill="#7dd3fc" font-size="9.5">MRU 쪽</text>
+
+            <!-- Node 1 (MRU) -->
+            <rect x="114" y="124" width="124" height="78" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+            <text x="176" y="142" text-anchor="middle" fill="#065f46" font-size="10.5" font-weight="800">MRU (FRESH)</text>
+            <text x="176" y="158" text-anchor="middle" fill="#0f172a" font-size="9.5" font-family="Consolas, monospace">size: 19,805 B</text>
+            <text x="176" y="172" text-anchor="middle" fill="#047857" font-size="9" font-family="Consolas, monospace">expires_at, etag</text>
+            <text x="176" y="186" text-anchor="middle" fill="#047857" font-size="9" font-family="Consolas, monospace">last_modified</text>
+
+            <!-- Node 2 -->
+            <rect x="256" y="124" width="116" height="78" rx="7" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+            <text x="314" y="142" text-anchor="middle" fill="#334155" font-size="10.5" font-weight="800">Node (STALE)</text>
+            <text x="314" y="158" text-anchor="middle" fill="#0f172a" font-size="9.5" font-family="Consolas, monospace">size: 8,420 B</text>
+            <text x="314" y="172" text-anchor="middle" fill="#d97706" font-size="9" font-weight="700">만료 + ETag 보유</text>
+            <text x="314" y="186" text-anchor="middle" fill="#64748b" font-size="9">→ 304 재검증 대상</text>
+
+            <!-- Node 3 (LRU) -->
+            <rect x="390" y="124" width="116" height="78" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+            <text x="448" y="142" text-anchor="middle" fill="#991b1b" font-size="10.5" font-weight="800">LRU (축출 1순위)</text>
+            <text x="448" y="158" text-anchor="middle" fill="#0f172a" font-size="9.5" font-family="Consolas, monospace">size: 4,110 B</text>
+            <text x="448" y="172" text-anchor="middle" fill="#b91c1c" font-size="9">용량 초과 시</text>
+            <text x="448" y="186" text-anchor="middle" fill="#b91c1c" font-size="9" font-weight="700">O(1) 즉시 제거</text>
+
+            <!-- TAIL Sentinel -->
+            <rect x="524" y="132" width="56" height="62" rx="7" fill="#0f172a"/>
+            <text x="552" y="159" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">TAIL</text>
+            <text x="552" y="176" text-anchor="middle" fill="#fca5a5" font-size="9.5">LRU 쪽</text>
+
+            <!-- Bi-directional links -->
+            <line x1="86" y1="163" x2="114" y2="163" stroke="#334155" stroke-width="2"/>
+            <line x1="238" y1="163" x2="256" y2="163" stroke="#334155" stroke-width="2"/>
+            <line x1="372" y1="163" x2="390" y2="163" stroke="#334155" stroke-width="2"/>
+            <line x1="506" y1="163" x2="524" y2="163" stroke="#334155" stroke-width="2"/>
+
+            <!-- Bottom Complexity Bar -->
+            <text x="300" y="229" text-anchor="middle" fill="#334155" font-size="10.5" font-weight="700">
+              단독 리스트 탐색 O(N) / 단독 딕셔너리 순서 관리 O(N) → 결합 구조로 get · put · delete · evict 전부 O(1)
+            </text>
+          </svg>
+
+          <div class="grid-3" style="gap: 8px;">
+            <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px;">
+              <div style="font-size: 10.5px; color: var(--muted); font-weight: 700;">바이트 상한 관리</div>
+              <div style="font-size: 12.5px; font-weight: 800; color: var(--navy);">max_bytes (10 MB)</div>
+              <div style="font-size: 10.5px; color: var(--slate);">단일 대형 파일 독점 거부</div>
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px;">
+              <div style="font-size: 10.5px; color: var(--muted); font-weight: 700;">3상태 조회 API</div>
+              <div style="font-size: 12.5px; font-weight: 800; color: var(--emerald);">FRESH / STALE / MISS</div>
+              <div style="font-size: 10.5px; color: var(--slate);"><code>get_entry()</code> 상태 판별</div>
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px;">
+              <div style="font-size: 10.5px; color: var(--muted); font-weight: 700;">키 정규화 통일</div>
+              <div style="font-size: 12.5px; font-weight: 800; color: var(--blue);">URL + Vary 결합</div>
+              <div style="font-size: 10.5px; color: var(--slate);">대소문자·포트·#frag 제거</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Multi-threading & Lock Synchronization -->
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div class="card card-accent-amber" style="flex: 1;">
+            <div class="card-title">
+              <span>멀티스레드 동시성 &amp; 이중 Lock 동기화</span>
+              <span class="badge badge-amber">Deadlock-Free</span>
+            </div>
+            <ul class="clean-list amber" style="gap: 8px;">
+              <li><strong>Head-of-Line Blocking 제거:</strong> 단일 스레드는 브라우저 유휴 Preconnect 소켓 하나에 10초 타임아웃이 걸려 전체가 정지(실측 <code>&gt;180초</code>). <code>BoundedSemaphore(64)</code> 기반 워커 스레드로 병렬 처리.</li>
+              <li><strong><code>get()</code>도 쓰기 연산으로 보호:</strong> LRU 적중 시 노드를 HEAD(MRU)로 이동시키므로, <code>get_entry()</code>·<code>put()</code>·<code>delete()</code> 전부를 <code>cache_lock</code>으로 원자적 보호.</li>
+              <li><strong>락 분리로 경합 최소화:</strong> 캐시 구조체용 <code>cache_lock</code>과 통계 집계용 <code>stats_lock</code>을 분리하고, <strong>네트워크 I/O 구간에서는 Lock을 절대 점유하지 않아</strong> 교착 상태·스레드 대기 차단.</li>
+              <li><strong>PKI 인증서 동시 발급 보호:</strong> <code>pki.py</code>에 <code>threading.RLock</code> 적용 + 단일 <code>leaf.key</code>(<code>0600</code>) 공유로 병렬 HTTPS 접속 시 인증서 경합 제거.</li>
+            </ul>
+          </div>
+
+          <div class="card card-accent-emerald" style="padding: 13px 16px;">
+            <div class="card-title" style="font-size: 13.5px;">
+              <span>실측으로 입증된 동시성 안정성</span>
+              <span class="badge badge-emerald">Race Condition 0건</span>
+            </div>
+            <div class="grid-3" style="gap: 10px; margin-top: 2px;">
+              <div style="background: var(--emerald-soft); border-radius: 7px; padding: 8px 10px; text-align: center;">
+                <div style="font-size: 17px; font-weight: 900; color: #047857; font-family: var(--font-mono);">0.0004 ms</div>
+                <div style="font-size: 10.5px; color: #065f46; font-weight: 600;">W14 Lock 평균 대기</div>
+              </div>
+              <div style="background: var(--blue-soft); border-radius: 7px; padding: 8px 10px; text-align: center;">
+                <div style="font-size: 17px; font-weight: 900; color: var(--blue-dark); font-family: var(--font-mono);">0.0049 ms</div>
+                <div style="font-size: 10.5px; color: #1e3a8a; font-weight: 600;">205리소스 부하 대기</div>
+              </div>
+              <div style="background: var(--violet-soft); border-radius: 7px; padding: 8px 10px; text-align: center;">
+                <div style="font-size: 17px; font-weight: 900; color: #6d28d9; font-family: var(--font-mono);">32-Thread</div>
+                <div style="font-size: 10.5px; color: #5b21b6; font-weight: 600;">스트레스 손상 0건</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">04 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 05: 2. WHAT WE BUILT — HTTPS MITM, RFC 9111, POOLING
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>02 · WHAT WE BUILT — CORE ENGINE ②</div>
+        <h2 class="slide-title">선택적 HTTPS MITM, RFC 9111 TTL·304 재검증 및 업스트림 연결 풀링</h2>
+      </div>
+      <span class="header-tag">W12~W14 핵심 고도화</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-3" style="flex: 1;">
+        <!-- Pillar 1: Selective HTTPS MITM -->
+        <div class="card card-accent-violet">
+          <div class="card-title">
+            <span>① 선택적 HTTPS MITM &amp; 이중 안전망</span>
+            <span class="badge badge-violet">보안 설계</span>
+          </div>
+          <ul class="clean-list violet" style="gap: 7px;">
+            <li><strong>Allowlist 한정 복호화:</strong> 지정된 공개 도메인(<code>docs.python.org</code> 등)만 TLS 종단·캐싱하고, 비대상 도메인은 <code>proxy.tunnel()</code>로 암호화 통과.</li>
+            <li><strong><code>Never-MITM</code> 강제 보호:</strong> 은행·정부·계정(<code>accounts.google.com</code> 등)은 타겟과 겹쳐도 무조건 복호화 제외 + 광역 TLD(<code>.com</code>) 와일드카드 차단.</li>
+            <li><strong>원 서버 인증서 엄격 검증:</strong> <code>ssl.create_default_context()</code>로 체인·호스트명 검증, 위조 서버는 <code>502 Bad Gateway</code> 차단.</li>
+            <li><strong>브라우저 호환성:</strong> 397일 SAN 인증서 자동 발급 + ALPN <code>http/1.1</code> 고정 + 단일 TLS Keep-Alive(최대 100요청).</li>
+          </ul>
+          <div style="margin-top: auto; background: var(--violet-soft); border-radius: 7px; padding: 8px 10px; font-size: 11px; color: #5b21b6;">
+            <strong>공유 캐시 보안 필터:</strong> <code>Cookie</code>·<code>Authorization</code>·<code>Set-Cookie</code>·<code>private</code>·<code>/login</code>·<code>?token=</code> 자동 비캐싱
+          </div>
+        </div>
+
+        <!-- Pillar 2: RFC 9111 TTL + 304 + Vary -->
+        <div class="card card-accent-emerald">
+          <div class="card-title">
+            <span>② RFC 9111 TTL·304 &amp; Vary 격리</span>
+            <span class="badge badge-emerald">데이터 최신성</span>
+          </div>
+          <!-- Mini State Diagram SVG -->
+          <svg viewBox="0 0 320 96" width="100%" height="92" xmlns="http://www.w3.org/2000/svg" style="background:#f8fafc; border-radius:7px; border:1px solid #e2e8f0;">
+            <rect x="8" y="12" width="84" height="32" rx="6" fill="#059669"/>
+            <text x="50" y="32" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800">FRESH HIT</text>
+            <text x="50" y="60" text-anchor="middle" fill="#047857" font-size="9" font-weight="700">즉시 반환 + Age</text>
+            <text x="50" y="74" text-anchor="middle" fill="#475569" font-size="8.5">원 서버 0회 (0.15ms)</text>
+
+            <text x="108" y="32" text-anchor="middle" fill="#64748b" font-size="11" font-weight="800">→</text>
+
+            <rect x="122" y="12" width="82" height="32" rx="6" fill="#d97706"/>
+            <text x="163" y="32" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800">STALE</text>
+            <text x="163" y="60" text-anchor="middle" fill="#b45309" font-size="9" font-weight="700">If-None-Match</text>
+            <text x="163" y="74" text-anchor="middle" fill="#475569" font-size="8.5">ETag 0.2KB 확인</text>
+
+            <text x="219" y="32" text-anchor="middle" fill="#64748b" font-size="11" font-weight="800">→</text>
+
+            <rect x="232" y="12" width="80" height="32" rx="6" fill="#2563eb"/>
+            <text x="272" y="32" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800">304 병합</text>
+            <text x="272" y="60" text-anchor="middle" fill="#1d4ed8" font-size="9" font-weight="700">TTL 연장·200복원</text>
+            <text x="272" y="74" text-anchor="middle" fill="#475569" font-size="8.5">본문 전송 0 B</text>
+          </svg>
+          <ul class="clean-list emerald" style="gap: 6px; margin-top: 2px;">
+            <li><strong>TTL 우선순위:</strong> <code>s-maxage</code> → <code>max-age</code> → <code>Expires - Date</code> → 기본 <code>300s</code> (원 서버 <code>Age</code> 자동 차감).</li>
+            <li><strong>투명 조건부 중계:</strong> 클라이언트가 이미 <code>If-None-Match</code>를 보낸 경우 간섭 없이 중계(하이브리드 시너지 핵심).</li>
+            <li><strong><code>Vary: Accept-Encoding</code>:</strong> <code>gzip, br == br, gzip</code> 정규화, <code>q=0</code> 제외로 압축 불일치 응답 손상 방지.</li>
+            <li><strong>양방향 <code>chunked</code>:</strong> 응답뿐 아니라 요청 측 <code>POST chunked</code> 수신 및 <code>413</code> 크기 제한 지원.</li>
+          </ul>
+        </div>
+
+        <!-- Pillar 3: Upstream Pooling & Dual Console -->
+        <div class="card card-accent-blue">
+          <div class="card-title">
+            <span>③ 업스트림 연결 풀링 &amp; 듀얼 콘솔</span>
+            <span class="badge badge-blue">성능 · 운영</span>
+          </div>
+          <ul class="clean-list" style="gap: 7px;">
+            <li><strong>TCP+TLS 재연결 제거:</strong> 12주차까지는 매 업스트림 요청마다 <code>Connection: close</code>로 새 핸드셰이크를 수행. 13주차에 <code>UpstreamHttpPool</code>·<code>UpstreamTlsPool</code> 도입.</li>
+            <li><strong>안전한 소켓 재사용:</strong> <code>recv_response()</code>가 <code>Content-Length</code>·<code>chunked</code>·무본문(<code>204/304/HEAD</code>) 경계를 정확히 판별해 EOF 없이 소켓 반납.</li>
+            <li><strong>Stale 소켓 자동 복구:</strong> 유휴 중 원 서버가 닫은 소켓 감지 시 자동 폐기 후 신규 연결로 투명 재시도.</li>
+            <li><strong>듀얼 콘솔 실시간 운영:</strong> 메인 로그 창과 분리된 <code>LiveDashboard</code>·<code>ControlServer</code>로 재시작 없이 <code>block</code>·<code>unblock</code>·<code>clear</code> 실시간 제어.</li>
+          </ul>
+          <div style="margin-top: auto; background: var(--blue-soft); border-radius: 7px; padding: 8px 10px; font-size: 11px; color: #1e3a8a;">
+            <strong>배포 완성도:</strong> Python 없이 바로 실행 가능한 단일 EXE <code>final/LRUProxyServer.exe</code> (8.58 MB)
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Evolution Timeline Strip -->
+      <div class="card" style="padding: 10px 16px; flex-direction: row; align-items: center; justify-content: space-between; background: #ffffff; gap: 12px;">
+        <div style="font-size: 11.8px; font-weight: 800; color: var(--navy); white-space: nowrap;">주차별 고도화</div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 11px; flex-wrap: nowrap;">
+          <span class="badge badge-slate">W10</span><span>4인 HTTP 코어·O(1) LRU</span>
+          <span style="color:#94a3b8;">→</span>
+          <span class="badge badge-slate">W11</span><span>HTTP 실측(6.97×)·HoL 진단</span>
+          <span style="color:#94a3b8;">→</span>
+          <span class="badge badge-violet">W12</span><span>선택적 MITM·PKI·정규화 403</span>
+          <span style="color:#94a3b8;">→</span>
+          <span class="badge badge-blue">W13</span><span>TLS 풀링·듀얼 콘솔·PCAP</span>
+          <span style="color:#94a3b8;">→</span>
+          <span class="badge badge-emerald">W14</span><span>RFC 9111 TTL·304·L1 vs L2</span>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">05 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 06: 3. HOW WE EVALUATED IT
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>03 · HOW WE EVALUATED IT</div>
+        <h2 class="slide-title">4계층 다각적 평가 전략 및 공정 비교 실험 설계</h2>
+      </div>
+      <span class="header-tag">Unit · Stress · Real Chrome CDP · PCAP</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-4" style="gap: 13px;">
+        <div class="card card-accent-emerald" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>Tier 1 · 자동 회귀 검증</span>
+            <span class="badge badge-emerald">96/96 PASS</span>
+          </div>
+          <p style="font-size: 11.5px; color: var(--slate);">외부망·OS CA 변경 없이 임시 PKI + 루프백 모의 HTTP/HTTPS 원 서버로 실소켓 검증</p>
+          <div style="font-size: 11px; color: #065f46; font-weight: 700; margin-top: auto;">통합 50항목 + LRU 46항목<br />(분산·단일 EXE 100% 일치)</div>
+        </div>
+
+        <div class="card card-accent-blue" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>Tier 2 · 내부 스윕 벤치</span>
+            <span class="badge badge-blue">통제 부하</span>
+          </div>
+          <p style="font-size: 11.5px; color: var(--slate);"><code>role4_analysis.py</code>로 원 서버 지연 20ms·Working Set 336KB 고정 후 변수별 단독 스윕</p>
+          <div style="font-size: 11px; color: #1e40af; font-weight: 700; margin-top: auto;">3모드 비교 · 스레드(4→64)<br />캐시 용량(128→2048 KB)</div>
+        </div>
+
+        <div class="card card-accent-violet" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>Tier 3 · Chrome CDP</span>
+            <span class="badge badge-violet">실전 웹</span>
+          </div>
+          <p style="font-size: 11.5px; color: var(--slate);">실제 외부 HTTP(노르웨이 205건)·HTTPS(Fastly CDN 19건) 사이트를 Headless Chrome으로 계측</p>
+          <div style="font-size: 11px; color: #5b21b6; font-weight: 700; margin-top: auto;">TTFB · DCL · Full Load<br />실패 요청 전 회차 0건</div>
+        </div>
+
+        <div class="card card-accent-amber" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>Tier 4 · Wireshark PCAP</span>
+            <span class="badge badge-amber">패킷 증빙</span>
+          </div>
+          <p style="font-size: 11.5px; color: var(--slate);"><code>tshark</code>로 Loopback(<code>:8888</code>)과 Ethernet(<code>:443</code>) 동시 캡처 후 패킷·바이트·SNI 정량 분석</p>
+          <div style="font-size: 11px; color: #92400e; font-weight: 700; margin-top: auto;">비대상 터널 / 1차 MISS /<br />2차 HIT 원 서버 0 pkts</div>
+        </div>
+      </div>
+
+      <!-- Lower Split: Auto Test Table + Experimental Control -->
+      <div class="grid-55-45" style="flex: 1;">
+        <div class="card" style="padding: 13px 15px;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>자동 회귀 테스트 스위트 상세 (<code>--self-test</code> &amp; <code>lru_cache.py</code>)</span>
+            <span class="badge badge-emerald">W13 81건 → W14 96건</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>단계 / 모듈</th>
+                <th class="center">W13</th>
+                <th class="center">W14 최종</th>
+                <th>핵심 검증 시나리오</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Stage 1</strong> <code>cache_policy.py</code></td>
+                <td class="center">21/21</td>
+                <td class="center"><strong>27/27</strong></td>
+                <td>Never-MITM·정규화 403·16스레드 통계 + <strong>TTL·304·Age·Vary(+6)</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Stage 2</strong> <code>pki</code> + <code>tls_session</code></td>
+                <td class="center">13/13</td>
+                <td class="center"><strong>13/13</strong></td>
+                <td>사설 CA·ALPN <code>http/1.1</code>·Keep-Alive·위조 <code>502</code>·TLS 풀 재사용</td>
+              </tr>
+              <tr>
+                <td><strong>Stage 3</strong> 4인 통합 E2E</td>
+                <td class="center">7/7</td>
+                <td class="center"><strong>10/10</strong></td>
+                <td>기존 7건 + <strong>#8 TTL+304 E2E, #9 요청 chunked, #10 Vary 격리</strong></td>
+              </tr>
+              <tr class="row-blue">
+                <td>통합 <code>--self-test</code> 합계</td>
+                <td class="center">41/41</td>
+                <td class="center">50/50</td>
+                <td>분산 빌드(<code>1212v2</code>) 및 단일 EXE(<code>LRUProxyServer.exe</code>) 동일 100% 통과</td>
+              </tr>
+              <tr class="row-highlight">
+                <td>단위 <code>lru_cache.py</code></td>
+                <td class="center">40/40</td>
+                <td class="center">46/46</td>
+                <td>O(1) 축출·바이트 상한 + <strong>섹션9 FRESH/STALE/MISS·expired(+6)</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card" style="padding: 13px 16px;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>실전 브라우저 실험 통제 및 측정 지표</span>
+            <span class="badge badge-blue">편향 제거 설계</span>
+          </div>
+          <ul class="clean-list" style="gap: 7px; font-size: 12px;">
+            <li><strong>환경 통제:</strong> Windows 11 / Python 3.14 / Chrome Headless CDP, 동일 시점·동일 네트워크 회선에서 전 시나리오 연속 측정.</li>
+            <li><strong>브라우저 캐시 격리:</strong> 순수 프록시 효과 측정 시(W11·W13·W14 ④⑤) 매 회차 <strong>신규 임시 프로필 + <code>Network.setCacheDisabled(True)</code></strong>로 L1 캐시를 0%로 완전 통제.</li>
+            <li><strong>L1 vs L2 비교 설계 (W14 6시나리오):</strong> ① Direct No-Cache, ② 브라우저 동일 사용자, ③ 브라우저 신규 사용자, ④ 프록시 <code>Static-Only</code>, ⑤ 프록시 <code>Allow-HTML</code>, ⑥ <strong>2계층 하이브리드(L1+L2)</strong>.</li>
+            <li><strong>수집 지표:</strong> 브라우저 <code>PerformanceNavigationTiming</code> (TTFB, DCL, Load) + 프록시 내부 <code>get_benchmark_report()</code> (Hit/Miss p50·p95, 304 건수, 절감 바이트, TLS 풀 재사용률, Lock 대기 시간).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">06 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 07: 4. NUMBERS (PART 1) — INTERNAL SWEEP BENCHMARKS
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>04 · WHAT THE NUMBERS SAY — PART 1</div>
+        <h2 class="slide-title">내부 통제 벤치마크: 멀티스레드·스레드 상한·캐시 용량 스윕</h2>
+      </div>
+      <span class="header-tag">out/role4/benchmark_summary.csv</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-3" style="flex: 1;">
+        <!-- Chart A: 3-Mode Comparison -->
+        <div class="card" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>A. 실행 모드 3종 비교 (C=10)</span>
+            <span class="badge badge-emerald">14.96× RPS</span>
+          </div>
+          <svg viewBox="0 0 340 250" width="100%" height="232" xmlns="http://www.w3.org/2000/svg">
+            <!-- Axes -->
+            <line x1="42" y1="200" x2="328" y2="200" stroke="#94a3b8" stroke-width="1.2"/>
+            <line x1="42" y1="30" x2="42" y2="200" stroke="#cbd5e1" stroke-width="1"/>
+            <!-- Grid lines -->
+            <line x1="42" y1="157.5" x2="328" y2="157.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="115" x2="328" y2="115" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="72.5" x2="328" y2="72.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <text x="36" y="203" text-anchor="end" fill="#64748b" font-size="9.5">0</text>
+            <text x="36" y="160" text-anchor="end" fill="#64748b" font-size="9.5">175</text>
+            <text x="36" y="118" text-anchor="end" fill="#64748b" font-size="9.5">350</text>
+            <text x="36" y="75" text-anchor="end" fill="#64748b" font-size="9.5">525</text>
+            <text x="36" y="34" text-anchor="end" fill="#64748b" font-size="9.5">700</text>
+            <text x="48" y="22" fill="#475569" font-size="9.5" font-weight="700">처리량 Throughput (RPS, 높을수록 우수)</text>
+
+            <!-- Bar 1: 41.84 (h = 41.84/700*170 = 10.2) -->
+            <rect x="66" y="189.8" width="56" height="10.2" rx="4" fill="#94a3b8"/>
+            <text x="94" y="183" text-anchor="middle" fill="#475569" font-size="10.5" font-weight="800">41.8</text>
+            <text x="94" y="170" text-anchor="middle" fill="#dc2626" font-size="9" font-weight="700">207.2ms</text>
+            <text x="94" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Single-Thread</text>
+            <text x="94" y="229" text-anchor="middle" fill="#64748b" font-size="9">(No Cache)</text>
+
+            <!-- Bar 2: 224.27 (h = 54.5) -->
+            <rect x="160" y="145.5" width="56" height="54.5" rx="4" fill="#3b82f6"/>
+            <text x="188" y="138" text-anchor="middle" fill="#1d4ed8" font-size="10.5" font-weight="800">224.3</text>
+            <text x="188" y="125" text-anchor="middle" fill="#1e40af" font-size="9" font-weight="700">30.4ms</text>
+            <text x="188" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Multi-Thread</text>
+            <text x="188" y="229" text-anchor="middle" fill="#64748b" font-size="9">(No Cache)</text>
+
+            <!-- Bar 3: 625.93 (h = 152.0) -->
+            <rect x="254" y="48.0" width="56" height="152.0" rx="4" fill="#059669"/>
+            <text x="282" y="41" text-anchor="middle" fill="#047857" font-size="11.5" font-weight="900">625.9</text>
+            <rect x="250" y="64" width="64" height="30" rx="5" fill="rgba(255,255,255,0.92)"/>
+            <text x="282" y="77" text-anchor="middle" fill="#065f46" font-size="9.5" font-weight="800">11.98ms</text>
+            <text x="282" y="89" text-anchor="middle" fill="#047857" font-size="8.5" font-weight="700">p50 2.63ms</text>
+            <text x="282" y="216" text-anchor="middle" fill="#065f46" font-size="10" font-weight="800">Multi + LRU</text>
+            <text x="282" y="229" text-anchor="middle" fill="#059669" font-size="9" font-weight="700">Hit 56.7%</text>
+          </svg>
+          <p style="font-size: 11.2px; color: var(--slate); line-height: 1.4;">
+            단일 스레드 대비 처리량 <strong>14.96배</strong>(41.8→625.9 RPS), 평균 지연 <strong>94.2% 단축</strong>(207.2→11.98 ms), 대역폭 <strong>979.5 KB</strong> 절감.
+          </p>
+        </div>
+
+        <!-- Chart B: Thread Limit Sweep -->
+        <div class="card" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>B. 스레드 상한 스윕 (C=32)</span>
+            <span class="badge badge-blue">5.28× 확장</span>
+          </div>
+          <svg viewBox="0 0 340 250" width="100%" height="232" xmlns="http://www.w3.org/2000/svg">
+            <line x1="42" y1="200" x2="302" y2="200" stroke="#94a3b8" stroke-width="1.2"/>
+            <line x1="42" y1="30" x2="42" y2="200" stroke="#cbd5e1" stroke-width="1"/>
+            <line x1="302" y1="30" x2="302" y2="200" stroke="#fde68a" stroke-width="1"/>
+            <line x1="42" y1="157.5" x2="302" y2="157.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="115" x2="302" y2="115" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="72.5" x2="302" y2="72.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <text x="36" y="203" text-anchor="end" fill="#2563eb" font-size="9">0</text>
+            <text x="36" y="118" text-anchor="end" fill="#2563eb" font-size="9">500</text>
+            <text x="36" y="34" text-anchor="end" fill="#2563eb" font-size="9">1000</text>
+            <text x="307" y="203" fill="#d97706" font-size="9">0ms</text>
+            <text x="307" y="118" fill="#d97706" font-size="9">100</text>
+            <text x="307" y="34" fill="#d97706" font-size="9">200</text>
+            <text x="48" y="22" fill="#2563eb" font-size="9.2" font-weight="700">■ RPS</text>
+            <text x="102" y="22" fill="#d97706" font-size="9.2" font-weight="700">● p95 지연(ms)</text>
+
+            <!-- Bars RPS (max 1000 -> h=170): 165.7(28.2), 293.0(49.8), 457.2(77.7), 868.0(147.6), 875.9(148.9) -->
+            <rect x="54" y="171.8" width="32" height="28.2" rx="3" fill="#93c5fd"/>
+            <rect x="106" y="150.2" width="32" height="49.8" rx="3" fill="#60a5fa"/>
+            <rect x="158" y="122.3" width="32" height="77.7" rx="3" fill="#3b82f6"/>
+            <rect x="210" y="52.4" width="32" height="147.6" rx="3" fill="#2563eb"/>
+            <rect x="262" y="51.1" width="32" height="148.9" rx="3" fill="#1d4ed8"/>
+
+            <text x="70" y="167" text-anchor="middle" fill="#1e40af" font-size="9" font-weight="700">166</text>
+            <text x="122" y="145" text-anchor="middle" fill="#1e40af" font-size="9" font-weight="700">293</text>
+            <text x="174" y="117" text-anchor="middle" fill="#1e40af" font-size="9" font-weight="700">457</text>
+            <text x="226" y="47" text-anchor="middle" fill="#1d4ed8" font-size="9.5" font-weight="800">868</text>
+            <text x="278" y="46" text-anchor="middle" fill="#1d4ed8" font-size="9.5" font-weight="800">876</text>
+
+            <!-- Line p95 (max 200ms -> y = 200 - val/200*170): 168.9(56.4), 102.0(113.3), 46.4(160.6), 28.5(175.8), 27.3(176.8) -->
+            <polyline points="70,56.4 122,113.3 174,160.6 226,175.8 278,176.8" fill="none" stroke="#d97706" stroke-width="2.4"/>
+            <circle cx="70" cy="56.4" r="4" fill="#d97706"/>
+            <circle cx="122" cy="113.3" r="4" fill="#d97706"/>
+            <circle cx="174" cy="160.6" r="4" fill="#d97706"/>
+            <circle cx="226" cy="175.8" r="4" fill="#d97706"/>
+            <circle cx="278" cy="176.8" r="4" fill="#d97706"/>
+
+            <text x="70" y="48" text-anchor="middle" fill="#b45309" font-size="9" font-weight="800">168.9</text>
+            <text x="128" y="104" text-anchor="middle" fill="#b45309" font-size="9" font-weight="800">102.0</text>
+            <rect x="159" y="139" width="30" height="14" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="174" y="149.5" text-anchor="middle" fill="#b45309" font-size="8.8" font-weight="800">46.4</text>
+            <rect x="256" y="180" width="42" height="14" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="277" y="190.5" text-anchor="middle" fill="#b45309" font-size="8.8" font-weight="800">27.3ms</text>
+
+            <!-- X labels -->
+            <text x="70" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">4</text>
+            <text x="122" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">8</text>
+            <text x="174" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">16</text>
+            <text x="226" y="216" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">32</text>
+            <text x="278" y="216" text-anchor="middle" fill="#1d4ed8" font-size="10" font-weight="800">64</text>
+            <text x="174" y="232" text-anchor="middle" fill="#64748b" font-size="9.2">BoundedSemaphore max_threads</text>
+          </svg>
+          <p style="font-size: 11.2px; color: var(--slate); line-height: 1.4;">
+            <code>max_threads</code> 4→32 구간에서 선형 확장(165.7→868.0 RPS, p95 168.9→28.5 ms), 동시성(32) 이상에서 포화 안정화.
+          </p>
+        </div>
+
+        <!-- Chart C: Cache Size Sweep -->
+        <div class="card" style="padding: 13px 14px;">
+          <div class="card-title" style="font-size: 13px;">
+            <span>C. 캐시 용량 스윕 (WS 336KB)</span>
+            <span class="badge badge-amber">Thrashing 검증</span>
+          </div>
+          <svg viewBox="0 0 340 250" width="100%" height="232" xmlns="http://www.w3.org/2000/svg">
+            <line x1="42" y1="200" x2="306" y2="200" stroke="#94a3b8" stroke-width="1.2"/>
+            <line x1="42" y1="30" x2="42" y2="200" stroke="#cbd5e1" stroke-width="1"/>
+            <line x1="42" y1="157.5" x2="306" y2="157.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="115" x2="306" y2="115" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="42" y1="72.5" x2="306" y2="72.5" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <text x="36" y="203" text-anchor="end" fill="#059669" font-size="9">0%</text>
+            <text x="36" y="118" text-anchor="end" fill="#059669" font-size="9">30%</text>
+            <text x="36" y="34" text-anchor="end" fill="#059669" font-size="9">60%</text>
+            <text x="48" y="22" fill="#059669" font-size="9.2" font-weight="700">■ Hit Rate (%)</text>
+            <text x="148" y="22" fill="#dc2626" font-size="9.2" font-weight="700">● LRU 축출(건)</text>
+
+            <!-- Hit rate bars (max 60% -> 170px): 2.78%(7.9), 36.11%(102.3), 52.78%(149.5), 52.78%(149.5) -->
+            <rect x="58" y="192.1" width="42" height="7.9" rx="3" fill="#fca5a5"/>
+            <rect x="122" y="97.7" width="42" height="102.3" rx="3" fill="#34d399"/>
+            <rect x="186" y="50.5" width="42" height="149.5" rx="3" fill="#059669"/>
+            <rect x="250" y="50.5" width="42" height="149.5" rx="3" fill="#047857"/>
+
+            <text x="79" y="187" text-anchor="middle" fill="#b91c1c" font-size="9.5" font-weight="800">2.8%</text>
+            <text x="143" y="91" text-anchor="middle" fill="#047857" font-size="9.5" font-weight="800">36.1%</text>
+            <text x="207" y="44" text-anchor="middle" fill="#065f46" font-size="10" font-weight="900">52.8%</text>
+            <text x="271" y="44" text-anchor="middle" fill="#065f46" font-size="10" font-weight="900">52.8%</text>
+
+            <!-- Eviction Line (max 36 -> 160px): 32(y=58), 9(y=160), 0(y=198), 0(y=198) -->
+            <polyline points="79,58 143,160 207,198 271,198" fill="none" stroke="#dc2626" stroke-width="2.4"/>
+            <circle cx="79" cy="58" r="4.5" fill="#dc2626"/>
+            <circle cx="143" cy="160" r="4.5" fill="#dc2626"/>
+            <circle cx="207" cy="198" r="4.5" fill="#dc2626"/>
+            <circle cx="271" cy="198" r="4.5" fill="#dc2626"/>
+
+            <rect x="52" y="34" width="56" height="18" rx="4" fill="#fef2f2" stroke="#fca5a5"/>
+            <text x="80" y="46" text-anchor="middle" fill="#b91c1c" font-size="9" font-weight="800">축출 32건</text>
+            <rect x="130" y="138" width="26" height="14" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="143" y="148.5" text-anchor="middle" fill="#b91c1c" font-size="8.8" font-weight="800">9건</text>
+            <rect x="194" y="175" width="26" height="14" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="207" y="185.5" text-anchor="middle" fill="#065f46" font-size="8.8" font-weight="800">0건</text>
+            <rect x="258" y="175" width="26" height="14" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="271" y="185.5" text-anchor="middle" fill="#065f46" font-size="8.8" font-weight="800">0건</text>
+
+            <!-- Working Set Threshold Line -->
+            <line x1="175" y1="30" x2="175" y2="200" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4,3"/>
+            <text x="175" y="244" text-anchor="middle" fill="#b45309" font-size="8.8" font-weight="700">▲ Working Set (336 KB) 경계</text>
+
+            <text x="79" y="216" text-anchor="middle" fill="#0f172a" font-size="9.8" font-weight="700">128 KB</text>
+            <text x="143" y="216" text-anchor="middle" fill="#0f172a" font-size="9.8" font-weight="700">256 KB</text>
+            <text x="207" y="216" text-anchor="middle" fill="#065f46" font-size="9.8" font-weight="800">512 KB</text>
+            <text x="271" y="216" text-anchor="middle" fill="#0f172a" font-size="9.8" font-weight="700">2048 KB</text>
+          </svg>
+          <p style="font-size: 11.2px; color: var(--slate); line-height: 1.4;">
+            WS(336 KB) 미만 <code>128 KB</code>에서 32건 Thrashing 발생 → <code>512 KB</code> 이상에서 <strong>축출 0건·806.5 RPS·1,091.9 KB 절감</strong>.
+          </p>
+        </div>
+      </div>
+
+      <!-- Summary Callout -->
+      <div class="callout callout-blue">
+        <strong style="white-space: nowrap;">핵심 결론</strong>
+        <span>
+          동시성 제어만으로도 처리량이 <strong>5.36배</strong>(41.8→224.3 RPS) 증가하고, O(1) 바이트 기반 LRU 캐시를 결합하면 <strong>14.96배</strong>(625.9 RPS)까지 상승한다. 캐시 용량은 Working Set 이상 확보 시 LRU 축출이 0건으로 수렴함을 정량 확인했다.
+        </span>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">07 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 08: 4. NUMBERS (PART 2) — REAL HTTP OVERSEAS SITE
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>04 · WHAT THE NUMBERS SAY — PART 2</div>
+        <h2 class="slide-title">실전 HTTP 해외 사이트 실측: 13.43초 → 1.93초 (6.97× 가속)</h2>
+      </div>
+      <span class="header-tag">http://www.arngren.net/ · 205 리소스 (2.04 MB)</span>
+    </header>
+
+    <div class="slide-body">
+      <!-- Top 4 KPIs -->
+      <div class="grid-4">
+        <div class="kpi-card" style="border-left: 4px solid var(--emerald);">
+          <div class="kpi-label">전체 페이지 Load 단축</div>
+          <div class="kpi-val text-emerald">6.97× <span style="font-size:15px;">(-85.65%)</span></div>
+          <div class="kpi-sub">Direct 13.43s → Warm 1.93s (최저 1.51s)</div>
+        </div>
+        <div class="kpi-card" style="border-left: 4px solid var(--blue);">
+          <div class="kpi-label">초기 응답 TTFB 단축</div>
+          <div class="kpi-val text-blue">5.45× <span style="font-size:15px;">(-81.64%)</span></div>
+          <div class="kpi-sub">1,523.1 ms → 279.7 ms (DCL 2.00×)</div>
+        </div>
+        <div class="kpi-card" style="border-left: 4px solid var(--violet);">
+          <div class="kpi-label">요청 단위 캐시 가속</div>
+          <div class="kpi-val text-violet">183× ~ 190×</div>
+          <div class="kpi-sub">Miss 692.4 ms → Hit 3.78 ms (p50 3.57)</div>
+        </div>
+        <div class="kpi-card" style="border-left: 4px solid var(--amber);">
+          <div class="kpi-label">외부 WAN 대역폭 절감</div>
+          <div class="kpi-val text-amber">5.89 MiB</div>
+          <div class="kpi-sub">재접속 3회 205/205 전량 HIT · Lock 4.9µs</div>
+        </div>
+      </div>
+
+      <!-- Main Content Split -->
+      <div class="grid-55-45" style="flex: 1;">
+        <!-- Horizontal Bar Chart -->
+        <div class="card" style="padding: 14px 16px;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>시나리오별 전체 페이지 로딩 시간 (Chrome CDP, 브라우저 캐시 OFF)</span>
+            <span class="badge badge-slate">원 서버 RTT ~341 ms</span>
+          </div>
+          <svg viewBox="0 0 600 280" width="100%" height="266" xmlns="http://www.w3.org/2000/svg">
+            <!-- Baseline reference guide (behind bars & labels) -->
+            <line x1="350" y1="48" x2="350" y2="264" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3,3" opacity="0.65"/>
+            <text x="350" y="276" text-anchor="middle" fill="#64748b" font-size="9" font-weight="700">Direct 13.43s 기준선</text>
+
+            <!-- Row 1: Single-Thread -->
+            <text x="4" y="28" fill="#991b1b" font-size="11" font-weight="800">⑤ 단일 스레드+LRU (Cold)</text>
+            <rect x="195" y="12" width="320" height="24" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4,2"/>
+            <text x="355" y="28" text-anchor="middle" fill="#b91c1c" font-size="10.5" font-weight="800">&gt;180초 타임아웃 (62/205건, HoL Blocking)</text>
+            <text x="525" y="28" fill="#b91c1c" font-size="10.5" font-weight="800">미완료</text>
+
+            <!-- Row 2: Cold 100MB -->
+            <text x="4" y="72" fill="#334155" font-size="11" font-weight="700">② 멀티+LRU 100MB (1차 Cold)</text>
+            <rect x="195" y="56" width="302" height="24" rx="4" fill="#f59e0b"/>
+            <text x="505" y="72" fill="#b45309" font-size="11" font-weight="800">26.26 s (1.96×)</text>
+
+            <!-- Row 3: NoCache -->
+            <text x="4" y="116" fill="#334155" font-size="11" font-weight="700">④ 멀티+캐시 OFF (--no-cache)</text>
+            <rect x="195" y="100" width="295" height="24" rx="4" fill="#fbbf24"/>
+            <text x="498" y="116" fill="#92400e" font-size="11" font-weight="800">25.61 s (1.91×)</text>
+
+            <!-- Row 4: Direct Baseline -->
+            <text x="4" y="160" fill="#0f172a" font-size="11" font-weight="800">① 프록시 미사용 (Direct 기준)</text>
+            <rect x="195" y="144" width="155" height="24" rx="4" fill="#475569"/>
+            <text x="358" y="160" fill="#0f172a" font-size="11.5" font-weight="800">13.43 s (기준 1.00×)</text>
+
+            <!-- Row 5: Warm 100MB -->
+            <text x="4" y="204" fill="#047857" font-size="11" font-weight="800">② 멀티+LRU 100MB (Warm)</text>
+            <rect x="195" y="188" width="25" height="24" rx="4" fill="#10b981"/>
+            <rect x="224" y="191" width="194" height="18" rx="3" fill="#ffffff" opacity="0.9"/>
+            <text x="228" y="204" fill="#047857" font-size="11.5" font-weight="900">2.15 s  (6.23× 빠름 · -83.95%)</text>
+
+            <!-- Row 6: Warm Combined / 10MB -->
+            <text x="4" y="248" fill="#065f46" font-size="11.2" font-weight="900">▶ Warm 통합 평균 / 10MB</text>
+            <rect x="195" y="232" width="22" height="24" rx="4" fill="#059669"/>
+            <rect x="221" y="235" width="252" height="18" rx="3" fill="#ffffff" opacity="0.9"/>
+            <text x="225" y="248" fill="#065f46" font-size="11.8" font-weight="900">1.93 s  (10MB: 1.58 s · 8.48× · -88.20%)</text>
+          </svg>
+        </div>
+
+        <!-- Protocol Diagnosis Box -->
+        <div class="card card-accent-navy" style="justify-content: space-between;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>실측 데이터에서 도출한 프로토콜 원인 분석</span>
+            <span class="badge badge-blue">W12·13 개선 근거</span>
+          </div>
+          <ul class="clean-list" style="gap: 10px; font-size: 12px;">
+            <li>
+              <strong>극적 가속의 원리:</strong> 노르웨이 원 서버는 요청 1건당 TCP 3-way Handshake(~341 ms) 포함 총 <code>692 ms</code>(약 2 RTT)가 소요되나, 프록시 적재 후 로컬 메모리(<code>127.0.0.1</code>)에서 <strong>3.78 ms</strong>에 즉시 응답.
+            </li>
+            <li>
+              <strong>단일 스레드 타임아웃 원인 (HoL Blocking):</strong> Chrome이 열어 둔 예비 Preconnect 유휴 소켓을 단일 스레드가 먼저 <code>accept()</code>하면 소켓 타임아웃(10초) 동안 전체 서버가 정지(TTFB 21.88초 급증). 멀티스레드는 12~15개 스레드로 병렬 처리하며 Lock 대기 <code>4.9 µs</code> 유지.
+            </li>
+            <li>
+              <strong>1차 Cold(26.26s)가 Direct(13.43s)보다 느린 원인:</strong> 당시 <code>proxy.py</code>가 응답 끝 판별을 위해 업스트림에 <code>Connection: close</code>를 강제 삽입 → 205개 리소스마다 새 TCP Handshake 반복.
+            </li>
+          </ul>
+          <div class="callout callout-emerald" style="padding: 10px 13px; font-size: 11.6px;">
+            <div>
+              <strong>설계 피드백 → W13 해결:</strong> 이 진단이 <strong>업스트림 Keep-Alive 연결 풀링</strong> 도입의 직접적 근거가 되었고, 다음 슬라이드에서 <code>-50.6%</code> 단축으로 입증됨!
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">08 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 09: 4. NUMBERS (PART 3) — HTTPS POOLING & WIRESHARK
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>04 · WHAT THE NUMBERS SAY — PART 3</div>
+        <h2 class="slide-title">실전 HTTPS 연결 풀링 효과 &amp; Wireshark Zero-Origin 패킷 증빙</h2>
+      </div>
+      <span class="header-tag">https://docs.python.org/3/ · W13 실측 + tshark</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-55-45" style="flex: 1;">
+        <!-- Left: W13 Pooling ON vs OFF Chart -->
+        <div class="card card-accent-blue" style="justify-content: space-between;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>업스트림 TLS 연결 풀링 ON/OFF 비교 (Chrome CDP, 브라우저 캐시 OFF)</span>
+            <span class="badge badge-blue">20 리소스 · 실패 0</span>
+          </div>
+
+          <svg viewBox="0 0 600 278" width="100%" height="264" xmlns="http://www.w3.org/2000/svg">
+            <!-- Grid lines (max 300ms -> width 320px, x=212..532) -->
+            <line x1="212" y1="16" x2="212" y2="246" stroke="#94a3b8" stroke-width="1.2"/>
+            <line x1="319" y1="16" x2="319" y2="246" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="425" y1="16" x2="425" y2="246" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="532" y1="16" x2="532" y2="246" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <text x="212" y="262" text-anchor="middle" fill="#64748b" font-size="9.5">0 ms</text>
+            <text x="319" y="262" text-anchor="middle" fill="#64748b" font-size="9.5">100 ms</text>
+            <text x="425" y="262" text-anchor="middle" fill="#64748b" font-size="9.5">200 ms</text>
+            <text x="532" y="262" text-anchor="middle" fill="#64748b" font-size="9.5">300 ms</text>
+
+            <!-- Direct Reference Line at 101.23ms -> x = 212 + 101.23/300*320 = 320 -->
+            <line x1="320" y1="16" x2="320" y2="246" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.55"/>
+
+            <!-- Bar 1: No-Cache Pool OFF: 268.75 -> w=286.7 -->
+            <text x="204" y="38" text-anchor="end" fill="#475569" font-size="10.5" font-weight="700">No-Cache (Pool OFF)</text>
+            <rect x="212" y="23" width="286.7" height="22" rx="4" fill="#cbd5e1"/>
+            <text x="505" y="38" fill="#475569" font-size="10.5" font-weight="800">268.8 ms</text>
+
+            <!-- Bar 2: No-Cache Pool ON: 132.85 -> w=141.7 -->
+            <text x="204" y="75" text-anchor="end" fill="#1d4ed8" font-size="10.5" font-weight="800">No-Cache (Pool ON)</text>
+            <rect x="212" y="60" width="141.7" height="22" rx="4" fill="#60a5fa"/>
+            <text x="360" y="75" fill="#1d4ed8" font-size="10.5" font-weight="800">132.9 ms (-50.6% · 풀 84.2%)</text>
+
+            <!-- Bar 3: Static-Only Pool OFF Warm: 124.73 -> w=133.0 -->
+            <text x="204" y="112" text-anchor="end" fill="#92400e" font-size="10.5" font-weight="700">Static-Only Warm (Pool OFF)</text>
+            <rect x="212" y="97" width="133.0" height="22" rx="4" fill="#fbbf24"/>
+            <text x="351" y="112" fill="#92400e" font-size="10.5" font-weight="800">124.7 ms (Direct 대비 느림)</text>
+
+            <!-- Bar 4: Direct: 101.23 -> w=108.0 -->
+            <text x="204" y="149" text-anchor="end" fill="#0f172a" font-size="10.8" font-weight="800">Direct (Fastly CDN + H2)</text>
+            <rect x="212" y="134" width="108.0" height="22" rx="4" fill="#475569"/>
+            <text x="326" y="149" fill="#0f172a" font-size="10.8" font-weight="800">101.2 ms (기준 · TTFB 37.7)</text>
+
+            <!-- Bar 5: Static-Only Pool ON Warm: 87.20 -> w=93.0 -->
+            <text x="204" y="186" text-anchor="end" fill="#047857" font-size="10.8" font-weight="800">Static-Only Warm (Pool ON)</text>
+            <rect x="212" y="171" width="93.0" height="22" rx="4" fill="#10b981"/>
+            <rect x="308" y="173" width="166" height="17" rx="3" fill="#ffffff" opacity="0.9"/>
+            <text x="311" y="186" fill="#047857" font-size="10.8" font-weight="900">87.2 ms (-13.9% · TTFB 10.4)</text>
+
+            <!-- Bar 6: Allow-HTML Pool ON Warm: 71.57 -> w=76.3 -->
+            <text x="204" y="223" text-anchor="end" fill="#065f46" font-size="11" font-weight="900">Allow-HTML Warm (Pool ON)</text>
+            <rect x="212" y="208" width="76.3" height="22" rx="4" fill="#059669"/>
+            <rect x="291" y="210" width="188" height="17" rx="3" fill="#ffffff" opacity="0.9"/>
+            <text x="294" y="223" fill="#065f46" font-size="11" font-weight="900">71.6 ms (-29.3% · TTFB 1.77ms!)</text>
+          </svg>
+
+          <div class="grid-2" style="gap: 10px;">
+            <div style="background: var(--blue-soft); border-radius: 7px; padding: 8px 11px; font-size: 11.2px; color: #1e3a8a;">
+              <strong>풀링 단독 효과:</strong> 캐시 OFF 상태에서도 Load <strong>50.6% 단축(2.02×)</strong>, 평균 Miss 56.8→21.7 ms(-61.7%)
+            </div>
+            <div style="background: var(--emerald-soft); border-radius: 7px; padding: 8px 11px; font-size: 11.2px; color: #065f46;">
+              <strong>보안+속도 양립:</strong> HTML 미캐싱(<code>Static-Only</code>)을 유지하면서도 TLS 풀로 <strong>Direct 추월(-13.9%)</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Wireshark 3 Scenes -->
+        <div class="card card-accent-emerald" style="justify-content: space-between;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>Wireshark 3장면 동시 패킷 캡처 증빙</span>
+            <span class="badge badge-emerald">Origin 0 pkts</span>
+          </div>
+
+          <p style="font-size: 11.5px; color: var(--slate);">
+            <code>tshark</code>로 <strong>Loopback(<code>:8888</code>)</strong>과 <strong>Ethernet(<code>:443</code>)</strong>을 동시 캡처해 선택적 MITM 분기와 Zero-Origin HIT를 패킷 단위로 입증(<code>out/week13/*.pcapng</code>).
+          </p>
+
+          <table class="data-table" style="font-size: 11.3px;">
+            <thead>
+              <tr>
+                <th>장면 (대상)</th>
+                <th class="num">Client↔Proxy<br />(:8888)</th>
+                <th class="num">Proxy↔Origin<br />(:443)</th>
+                <th class="center">TLS SNI</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>① 비대상 터널</strong><br /><span style="color:#64748b; font-size:10px;">example.com</span></td>
+                <td class="num">23 pkts<br /><span style="color:#64748b;">9,527 B</span></td>
+                <td class="num">22 pkts<br /><span style="color:#64748b;">9,605 B</span></td>
+                <td class="center"><code>tunnel=1</code><br />복호화 0</td>
+              </tr>
+              <tr>
+                <td><strong>② 1차 MISS</strong><br /><span style="color:#64748b; font-size:10px;">pydoctheme.css</span></td>
+                <td class="num">27 pkts<br /><span style="color:#64748b;">26,682 B</span></td>
+                <td class="num" style="color:#b45309; font-weight:800;">40 pkts<br />29,480 B</td>
+                <td class="center">SNI 2회<br />223.2 ms</td>
+              </tr>
+              <tr class="row-highlight">
+                <td><strong>③ 2차 HIT</strong><br /><span style="color:#047857; font-size:10px;">pydoctheme.css</span></td>
+                <td class="num">27 pkts<br />26,682 B</td>
+                <td class="num" style="color:#047857; font-size:13px; font-weight:900;">0 pkts<br />0 B</td>
+                <td class="center">SNI 1회<br /><strong>0.118 ms</strong></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <!-- Zero Origin Visual Highlight -->
+          <div class="dark-code" style="background: #0f172a; color: #f8fafc; border-radius: 9px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 11px; color: #7dd3fc; font-weight: 800; font-family: var(--font-mono);">SCENE 2 → SCENE 3 PACKET PROOF</span>
+              <span style="font-size: 11px; color: #34d399; font-weight: 800;">요청 단위 1,891× 가속</span>
+            </div>
+            <div style="font-size: 11.8px; color: #e2e8f0; line-height: 1.45;">
+              동일 크기(<code>19,805 B</code>) 정적 CSS를 반환하면서도 원 서버 <code>:443</code> 트래픽이 <strong>40 pkts(29.5 KB) → 0 pkts(0 B)</strong>로 완전 소멸. 비대상 도메인은 <code>tls=0</code> 암호화 터널 유지.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">09 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 10: 4. NUMBERS (PART 4) — FINAL W14 L1 vs L2 vs HYBRID
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>04 · WHAT THE NUMBERS SAY — PART 4 (FINAL BENCHMARK)</div>
+        <h2 class="slide-title">최종 핵심 실측: 브라우저 캐시(L1) vs 공유 프록시(L2) vs 하이브리드(L1+L2)</h2>
+      </div>
+      <span class="header-tag">W14 최종 EXE · docs.python.org (19 리소스 · 실패 0건)</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-45-55" style="flex: 1;">
+        <!-- Left: 6-Scenario Load Bar Chart -->
+        <div class="card card-accent-emerald" style="justify-content: space-between;">
+          <div class="card-title" style="font-size: 13.2px;">
+            <span>6개 통제 시나리오 Warm 평균 Load (ms)</span>
+            <span class="badge badge-emerald">L1+L2 최단 기록</span>
+          </div>
+
+          <svg viewBox="0 0 470 296" width="100%" height="284" xmlns="http://www.w3.org/2000/svg">
+            <!-- Axis x=165..435 (max 140ms -> 270px) -->
+            <line x1="165" y1="14" x2="165" y2="262" stroke="#94a3b8" stroke-width="1.2"/>
+            <line x1="261.4" y1="14" x2="261.4" y2="262" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <line x1="357.9" y1="14" x2="357.9" y2="262" stroke="#e2e8f0" stroke-dasharray="3,3"/>
+            <text x="165" y="278" text-anchor="middle" fill="#64748b" font-size="9.5">0</text>
+            <text x="261.4" y="278" text-anchor="middle" fill="#64748b" font-size="9.5">50 ms</text>
+            <text x="357.9" y="278" text-anchor="middle" fill="#64748b" font-size="9.5">100 ms</text>
+            <text x="435" y="278" text-anchor="middle" fill="#64748b" font-size="9.5">140</text>
+
+            <!-- Direct Warm ref line 93.23 -> 165 + 93.23/140*270 = 344.8 -->
+            <line x1="344.8" y1="14" x2="344.8" y2="262" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.5"/>
+
+            <!-- ① Direct No-Cache: 98.73 (w=190.4) -->
+            <text x="158" y="38" text-anchor="end" fill="#334155" font-size="10.3" font-weight="700">① Direct (캐시 없음)</text>
+            <rect x="165" y="22" width="190.4" height="24" rx="4" fill="#64748b"/>
+            <text x="362" y="38" fill="#334155" font-size="10.8" font-weight="800">98.73 ms</text>
+
+            <!-- ② Browser Same User: 93.23 (w=179.8) -->
+            <text x="158" y="79" text-anchor="end" fill="#1d4ed8" font-size="10.3" font-weight="700">② 브라우저 L1 (동일 유저)</text>
+            <rect x="165" y="63" width="179.8" height="24" rx="4" fill="#3b82f6"/>
+            <text x="351" y="79" fill="#1d4ed8" font-size="10.8" font-weight="800">93.23 ms</text>
+
+            <!-- ③ Browser New User: 105.00 (w=202.5) -->
+            <text x="158" y="120" text-anchor="end" fill="#b91c1c" font-size="10.3" font-weight="700">③ 브라우저 L1 (신규 유저)</text>
+            <rect x="165" y="104" width="202.5" height="24" rx="4" fill="#f87171"/>
+            <text x="374" y="120" fill="#b91c1c" font-size="10.8" font-weight="800">105.00 ms</text>
+
+            <!-- ④ Proxy Static-Only New User: 115.80 (w=223.3) -->
+            <text x="158" y="161" text-anchor="end" fill="#92400e" font-size="10.3" font-weight="700">④ 프록시 Static (신규·304)</text>
+            <rect x="165" y="145" width="223.3" height="24" rx="4" fill="#f59e0b"/>
+            <text x="394" y="161" fill="#92400e" font-size="10.5" font-weight="800">115.80 ms</text>
+
+            <!-- ⑤ Proxy Allow-HTML New User: 120.00 (w=231.4) -->
+            <text x="158" y="202" text-anchor="end" fill="#92400e" font-size="10.3" font-weight="700">⑤ 프록시 HTML (신규·304)</text>
+            <rect x="165" y="186" width="231.4" height="24" rx="4" fill="#fbbf24"/>
+            <text x="402" y="202" fill="#92400e" font-size="10.5" font-weight="800">120.00 ms</text>
+
+            <!-- ⑥ 2-Tier Hybrid: 87.63 (w=169.0) -->
+            <text x="158" y="244" text-anchor="end" fill="#065f46" font-size="10.8" font-weight="900">⑥ 2계층 하이브리드 (L1+L2)</text>
+            <rect x="165" y="227" width="169.0" height="26" rx="4" fill="#059669"/>
+            <rect x="337" y="230" width="94" height="19" rx="3" fill="#ffffff" opacity="0.92"/>
+            <text x="340" y="244" fill="#065f46" font-size="11.5" font-weight="900">87.63 ms ★최단</text>
+          </svg>
+
+          <div style="font-size: 11px; color: var(--slate); border-top: 1px solid var(--border); padding-top: 7px;">
+            내부 계측: Lock 평균 대기 <strong>0.0004 ms</strong> (최대 0.0018 ms) · 하이브리드 HIT 평균 <strong>0.148 ms</strong>
+          </div>
+        </div>
+
+        <!-- Right: Detailed Table + Key Insights -->
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <table class="data-table" style="font-size: 11px;">
+            <thead>
+              <tr>
+                <th>시나리오 (Warm 기준)</th>
+                <th class="num">TTFB</th>
+                <th class="num">DCL</th>
+                <th class="num">Load</th>
+                <th class="center">L1 적중</th>
+                <th>L2 프록시 효과 (304 · 풀링 · 절감)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>① Direct (캐시 없음)</td>
+                <td class="num">9.53</td>
+                <td class="num">96.13</td>
+                <td class="num"><strong>98.73</strong></td>
+                <td class="center">0 / 19</td>
+                <td>기준선 (매 회차 19건 전체 다운로드)</td>
+              </tr>
+              <tr>
+                <td>② 브라우저 L1 (동일)</td>
+                <td class="num">9.77</td>
+                <td class="num">87.67</td>
+                <td class="num"><strong>93.23</strong></td>
+                <td class="center">2 / 19</td>
+                <td>나머지 17건 원 서버 재검증/통신</td>
+              </tr>
+              <tr class="row-warn">
+                <td>③ 브라우저 L1 (신규)</td>
+                <td class="num">13.23</td>
+                <td class="num">98.60</td>
+                <td class="num"><strong>105.00</strong></td>
+                <td class="center"><strong>0 / 19</strong></td>
+                <td><strong>공유 불가</strong> (매번 19건 본문 다운로드)</td>
+              </tr>
+              <tr class="row-blue">
+                <td>④ 프록시 Static (신규)</td>
+                <td class="num">10.70</td>
+                <td class="num">113.70</td>
+                <td class="num"><strong>115.80</strong></td>
+                <td class="center">0 / 19</td>
+                <td><strong>55 HIT (전량 304) · 148.3 KB · 풀 92.11%</strong></td>
+              </tr>
+              <tr class="row-blue">
+                <td>⑤ 프록시 HTML (신규)</td>
+                <td class="num">11.77</td>
+                <td class="num">117.60</td>
+                <td class="num"><strong>120.00</strong></td>
+                <td class="center">0 / 19</td>
+                <td><strong>58 HIT (전량 304) · 161.7 KB · 풀 92.11%</strong></td>
+              </tr>
+              <tr class="row-highlight">
+                <td>⑥ L1+L2 하이브리드</td>
+                <td class="num">10.27</td>
+                <td class="num"><strong>85.23</strong></td>
+                <td class="num"><strong>87.63</strong></td>
+                <td class="center">2 / 19</td>
+                <td><strong>전 시나리오 최단</strong> (-6.0% vs L1 · 풀 91.78%)</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="grid-2" style="gap: 11px; flex: 1;">
+            <div class="card card-accent-blue" style="padding: 11px 13px; gap: 5px;">
+              <div class="card-title" style="font-size: 12.5px;">인사이트 1 · 신규 사용자 대역폭 보호</div>
+              <p style="font-size: 11.4px; color: #334155; line-height: 1.44;">
+                신규 사용자·시크릿 탭(③)에서는 브라우저 캐시가 <code>0/19</code>로 무력화되나, 우리 프록시(④⑤)는 <strong>55~58건 <code>304</code> 재검증</strong>을 공유해 원 서버 본문 <strong>148.3~161.7 KB</strong> 재전송을 차단한다.
+              </p>
+            </div>
+            <div class="card card-accent-emerald" style="padding: 11px 13px; gap: 5px;">
+              <div class="card-title" style="font-size: 12.5px;">인사이트 2 · L1+L2 하이브리드 시너지</div>
+              <p style="font-size: 11.4px; color: #334155; line-height: 1.44;">
+                ⑥ 하이브리드가 <strong>87.63 ms</strong>로 브라우저 단독(93.23 ms)보다 <strong>6.0% 더 빠름</strong>! L1이 로컬 적중(2건)을 처리하고, L2가 나머지 17건의 조건부 재검증을 <strong>91.78% TLS 풀</strong>로 투명 가속한다.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">10 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 11: 4. NUMBERS (PART 5) — TRADEOFFS & LIMITATIONS
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>04 · WHAT THE NUMBERS SAY — PART 5 (DISCUSSION)</div>
+        <h2 class="slide-title">기술적 고찰: 성능 vs 일관성 트레이드오프(W13 vs W14)와 한계</h2>
+      </div>
+      <span class="header-tag">Engineering Trade-offs &amp; Future Work</span>
+    </header>
+
+    <div class="slide-body">
+      <div class="grid-55-45" style="flex: 1;">
+        <!-- Left: W13 vs W14 Comparison -->
+        <div class="card card-accent-blue" style="justify-content: space-between;">
+          <div class="card-title" style="font-size: 13.8px;">
+            <span>W13(영구 캐시) vs W14(RFC 9111 TTL + 304) 실측 비교</span>
+            <span class="badge badge-blue">성능 vs 최신성</span>
+          </div>
+
+          <table class="data-table" style="font-size: 11.6px;">
+            <thead>
+              <tr>
+                <th>비교 항목</th>
+                <th>13주차 (TTL 미적용 영구 캐시)</th>
+                <th>14주차 (RFC 9111 TTL + 304)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Warm Load</strong><br /><span style="font-size:10px; color:#64748b;">(브라우저 캐시 OFF)</span></td>
+                <td><strong>71.57 ~ 87.20 ms</strong><br /><span style="font-size:10px; color:#64748b;">메모리 즉시 반환 0.12 ms</span></td>
+                <td><strong>115.80 ~ 120.00 ms</strong><br /><span style="font-size:10px; color:#64748b;">304 재검증당 10.6 ~ 11.3 ms</span></td>
+              </tr>
+              <tr>
+                <td><strong>데이터 최신성</strong><br /><span style="font-size:10px; color:#64748b;">(일관성 보장)</span></td>
+                <td style="color:#b91c1c; font-weight:700;">수동 <code>clear</code> 전까지<br />구버전(Stale) 반환 위험</td>
+                <td style="color:#047857; font-weight:800;">만료 즉시 <code>If-None-Match</code> 검증<br />최신성 100% 보장</td>
+              </tr>
+              <tr>
+                <td><strong>원 서버 본문 절감</strong></td>
+                <td>106.2 ~ 119.8 KB<br /><span style="font-size:10px; color:#64748b;">(108,791 ~ 122,663 B)</span></td>
+                <td><strong>148.3 ~ 161.7 KB</strong><br /><span style="font-size:10px; color:#047857;">(304 본문 미전송 효과)</span></td>
+              </tr>
+              <tr class="row-blue">
+                <td><strong>TLS 풀 재사용률</strong></td>
+                <td>66.67 ~ 71.43%</td>
+                <td><strong>92.11%</strong> (재검증 트래픽까지 풀 재사용)</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="callout callout-emerald" style="padding: 10px 13px; font-size: 11.6px;">
+            <div>
+              <strong>해석:</strong> <code>docs.python.org</code>(Fastly CDN) 응답은 이미 <code>Age</code>가 높아 잔여 TTL이 매우 짧다. 14주차는 속도만 좇는 대신 <strong>표준 준수·최신성 100%·본문 대역폭 절감</strong>을 실증했으며, 긴 <code>max-age</code> 정적 자산에서는 여전히 <strong>0.15 ms</strong> Zero-Origin <code>FRESH</code> HIT로 동작한다.
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Cold Overhead Diagnosis & Future Roadmap -->
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div class="card card-accent-amber" style="flex: 1;">
+            <div class="card-title" style="font-size: 13.5px;">
+              <span>확인된 한계: 1차 Cold 접속 오버헤드</span>
+              <span class="badge badge-amber">정직한 원인 분석</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px; background: var(--amber-soft); border-radius: 8px; padding: 10px 12px;">
+              <div style="text-align: center; min-width: 108px;">
+                <div style="font-size: 18px; font-weight: 900; color: #b45309; font-family: var(--font-mono);">181~218 ms</div>
+                <div style="font-size: 10px; color: #78350f; font-weight: 700;">프록시 1차 Cold</div>
+              </div>
+              <div style="font-size: 11.5px; color: #78350f; line-height: 1.4;">
+                Direct Cold(<code>93.7~98.7 ms</code>) 대비 약 <strong>80~110 ms</strong> 초기 지연 발생.
+              </div>
+            </div>
+            <ul class="clean-list amber" style="font-size: 11.8px; gap: 6px; margin-top: 2px;">
+              <li><strong>2구간 TLS 핸드셰이크:</strong> 최초 접속 시 Client↔Proxy MITM + Proxy↔Origin TLS가 직렬로 2회 수립됨.</li>
+              <li><strong>ALPN <code>http/1.1</code> 고정:</strong> 텍스트 파서 호환을 위해 HTTP/1.1을 강제해, 브라우저의 HTTP/2 단일 연결 멀티플렉싱 대비 병렬성 제약.</li>
+              <li><strong>워밍업 이후 상쇄:</strong> 1회 접속 후 TLS 풀 재사용률 <strong>92.11%</strong> 도달 및 하이브리드 최단 Load(<code>87.63 ms</code>)로 초기 비용 상쇄.</li>
+            </ul>
+          </div>
+
+          <div class="card card-accent-violet" style="padding: 13px 16px;">
+            <div class="card-title" style="font-size: 13.5px;">
+              <span>향후 확장 로드맵</span>
+              <span class="badge badge-violet">Next Steps</span>
+            </div>
+            <ul class="clean-list violet" style="font-size: 11.8px; gap: 5px;">
+              <li><strong>업스트림 HTTP/2(<code>h2</code>) 멀티플렉싱:</strong> 원 서버 구간 Cold 지연 대폭 축소.</li>
+              <li><strong>디스크 영속 L3 캐시 연동:</strong> 서버 재시작 시 인메모리 캐시 소실 방지.</li>
+              <li><strong>클라이언트/운영 확장:</strong> 정책 핫리로드 및 웹 기반 실시간 모니터링 대시보드.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">11 / 12</span>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       SLIDE 12: CONCLUSION & DELIVERABLES
+  ========================================================== -->
+  <section class="slide">
+    <header class="slide-header">
+      <div class="header-left">
+        <div class="kicker"><span class="kicker-dot"></span>05 · CONCLUSION &amp; DELIVERABLES</div>
+        <h2 class="slide-title">최종 결론: L1 사설 캐시와 L2 공유 프록시의 상호 보완적 가치</h2>
+      </div>
+      <span class="header-tag">Summary · Artifacts · Q&amp;A</span>
+    </header>
+
+    <div class="slide-body">
+      <!-- Top: Decision Matrix (2x2 or 4-row table) -->
+      <div class="card card-accent-navy" style="padding: 13px 16px;">
+        <div class="card-title" style="font-size: 13.8px;">
+          <span>시나리오별 최적 캐시 계층 선택 결론 (실측 기반)</span>
+          <span class="badge badge-emerald">대체가 아닌 2계층 시너지</span>
+        </div>
+        <table class="data-table" style="font-size: 11.8px;">
+          <thead>
+            <tr>
+              <th style="width: 26%;">사용 시나리오</th>
+              <th style="width: 24%;">최적 캐시 계층</th>
+              <th>실측 근거 및 기술적 이유</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>단일 사용자의 반복 브라우징</strong></td>
+              <td><span class="badge badge-slate">브라우저 기본 캐시 (L1)</span></td>
+              <td>네트워크 왕복 <code>0 hop</code> + HTTP/2·HTTP/3 네이티브 지원 + <code>private</code> 응답 저장 가능</td>
+            </tr>
+            <tr class="row-blue">
+              <td><strong>다수 사용자 · 시크릿 탭 · 실습실/사내망</strong></td>
+              <td><span class="badge badge-blue">우리 프록시 캐시 (L2)</span></td>
+              <td>신규 클라이언트(L1 <code>0/19</code>)도 <strong>55~58건 304 적중·148~162 KB(HTTP 5.89 MiB)</strong> WAN 대역폭 공유 절감</td>
+            </tr>
+            <tr class="row-blue">
+              <td><strong>보안 필터링 · 트래픽 감사 · 정책 제어</strong></td>
+              <td><span class="badge badge-violet">우리 프록시 캐시 (L2)</span></td>
+              <td>정규화 블랙리스트 실시간 차단(<code>403</code>), <code>Never-MITM</code> 보호, 듀얼 콘솔 실시간 관측·동적 제어</td>
+            </tr>
+            <tr class="row-highlight">
+              <td><strong>실전 최적 운영 구성 (권장)</strong></td>
+              <td><span class="badge badge-emerald">2계층 하이브리드 (L1 + L2)</span></td>
+              <td>동일 사용자 <strong>최단 Load 87.63 ms (-6.0%)</strong> + 신규 사용자 대역폭 절감 + 중앙 보안 제어 동시 달성</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Bottom Split: Deliverables + Closing -->
+      <div class="grid-55-45" style="flex: 1;">
+        <div class="card" style="padding: 13px 16px;">
+          <div class="card-title" style="font-size: 13.5px;">
+            <span>최종 산출물 및 검증 증빙</span>
+            <span class="badge badge-blue">100% 재현 가능</span>
+          </div>
+          <table class="data-table" style="font-size: 11.3px;">
+            <thead>
+              <tr>
+                <th>산출물</th>
+                <th>파일 경로 / 핵심 내용</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>단일 실행파일 (EXE)</strong></td>
+                <td><code>final/LRUProxyServer.exe</code> (8.58 MB · 8모듈 통합 · <code>50/50 PASS</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>심층 비교 보고서</strong></td>
+                <td><code>final/브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf</code> (MD 포함)</td>
+              </tr>
+              <tr>
+                <td><strong>원시 실측 데이터</strong></td>
+                <td><code>final/data/browser_vs_proxy_benchmark.json</code> · <code>scene1~3_*.pcapng</code></td>
+              </tr>
+              <tr>
+                <td><strong>최종 시연 영상</strong></td>
+                <td><code>final/CACHE_COW 소개 영상.mp4</code> (60fps, 35.9 MB)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card" style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); color: #f8fafc; justify-content: space-between; padding: 18px 20px; border: none;">
+          <div>
+            <div style="font-size: 11px; font-weight: 800; color: #7dd3fc; letter-spacing: 0.08em; font-family: var(--font-mono);">KEY TAKEAWAY</div>
+            <div style="font-size: 15.5px; font-weight: 800; line-height: 1.45; margin-top: 6px;">
+              순수 소켓으로 구현한 공유 프록시(L2)는<br />
+              <span style="color:#6ee7b7;">속도 · 대역폭 · 최신성 · 보안</span>을 모두 숫자로 입증했습니다.
+            </div>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: flex-end; border-top: 1px solid rgba(148,163,184,0.28); padding-top: 12px;">
+            <div>
+              <div style="font-size: 20px; font-weight: 900; color: #ffffff;">감사합니다 · Q&amp;A</div>
+              <div style="font-size: 11.5px; color: #cbd5e1; margin-top: 2px;">팀명: CACHE_COW · 컴퓨터 네트워크 팀 프로젝트</div>
+            </div>
+            <div style="font-size: 11px; color: #93c5fd; font-family: var(--font-mono); text-align: right;">
+              --self-test 50/50<br />lru_cache 46/46
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="slide-footer">
+      <span>멀티스레드 HTTP/HTTPS 프록시 &amp; LRU 캐싱 서버 — 최종 발표</span>
+      <span class="page-num">12 / 12</span>
+    </footer>
+  </section>
+
+</div>
+
+<!-- Screen-Only Interactive Navigation Bar -->
+<div class="nav-bar" id="navBar">
+  <button onclick="go(-1)">◀ 이전</button>
+  <span class="nav-counter" id="navCounter">01 / 12</span>
+  <button onclick="go(1)">다음 ▶</button>
+  <button onclick="window.print()">PDF 저장 (Ctrl+P)</button>
+</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const counter = document.getElementById('navCounter');
+  let current = 0;
+
+  function updateCounter() {
+    counter.textContent = String(current + 1).padStart(2, '0') + ' / ' + String(slides.length).padStart(2, '0');
+  }
+
+  function go(delta) {
+    current = Math.max(0, Math.min(slides.length - 1, current + delta));
+    slides[current].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    updateCounter();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+      e.preventDefault();
+      go(1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault();
+      go(-1);
+    }
+  });
+
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        current = slides.indexOf(entry.target);
+        updateCounter();
+      }
+    });
+  }, { threshold: 0.55 });
+
+  slides.forEach((s) => observer.observe(s));
+</script>
+
+</body>
+</html>

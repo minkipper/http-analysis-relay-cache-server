@@ -1,0 +1,7 @@
+﻿label,host,url,status,bytes,latency_ms,cache_control,has_set_cookie,content_type,content_length_hdr,transfer_encoding,hsts,is_cacheable,recommendation
+GitHub 저장소 HTML,github.com,https://github.com/minkipper/http-analysis-relay-cache-server,200,285933,509.55,"max-age=0, private, must-revalidate",True,text/html,-,chunked,True,False,TUNNEL_ONLY_NO_CACHE
+GitHub 정적 에셋 (SVG),github.githubassets.com,https://github.githubassets.com/favicons/favicon.svg,200,959,45.29,-,False,image/svg+xml,959,-,True,True,MITM_CACHE_TARGET
+GitHub 아바타 이미지,avatars.githubusercontent.com,https://avatars.githubusercontent.com/u/151636160?v=4,200,3232,29.34,max-age=300,False,image/png,3232,-,True,True,MITM_CACHE_TARGET
+GitHub Raw (README.md),raw.githubusercontent.com,https://raw.githubusercontent.com/minkipper/http-analysis-relay-cache-server/main/README.md,200,12273,34.12,max-age=300,False,text/plain,12273,-,True,True,MITM_CACHE_TARGET
+GitHub Raw (10주차 보고서),raw.githubusercontent.com,https://raw.githubusercontent.com/minkipper/http-analysis-relay-cache-server/main/10%EC%A3%BC%EC%B0%A8/10%EC%A3%BC%EC%B0%A8_%EB%B3%B4%EA%B3%A0%EC%84%9C.md,200,6226,258.31,max-age=300,False,text/plain,6226,-,True,True,MITM_CACHE_TARGET
+GitHub REST API JSON,api.github.com,https://api.github.com/repos/minkipper/http-analysis-relay-cache-server,200,6234,325.83,"public, max-age=60, s-maxage=60",False,application/json,6234,-,True,True,MITM_CACHE_TARGET

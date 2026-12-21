@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>역할 ④ 통합 성능 분석 &amp; 후보 도메인 실측 리포트</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 24px 48px;
+      background: #020617;
+      color: #f1f5f9;
+      font-family: "Malgun Gothic", "Noto Sans KR", -apple-system, sans-serif;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.55rem; color: #f8fafc; }
+    .sub { margin: 0 0 22px; color: #94a3b8; font-size: 0.9rem; }
+    h2 { margin: 26px 0 12px; font-size: 1.15rem; color: #7dd3fc; border-bottom: 1px solid #1e293b; padding-bottom: 6px; }
+    .chart-box { margin-bottom: 20px; }
+    .chart-box svg { width: 100%; height: auto; display: block; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.85rem;
+      margin-bottom: 18px;
+    }
+    th, td { padding: 9px 11px; border-bottom: 1px solid #1e293b; text-align: left; }
+    th { background: #1e293b; color: #cbd5e1; font-weight: 700; }
+    code { background: #1e293b; padding: 2px 5px; border-radius: 4px; color: #bae6fd; font-size: 0.82em; }
+    .tag-ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; padding: 3px 7px; border-radius: 6px; font-weight: 700; font-size: 0.78em; }
+    .tag-no { background: rgba(245, 158, 11, 0.18); color: #fde68a; padding: 3px 7px; border-radius: 6px; font-weight: 700; font-size: 0.78em; }
+    .ws-box {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-left: 4px solid #38bdf8;
+      border-radius: 10px;
+      padding: 14px 18px;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>역할 ④ 통합·성능 분석 &amp; 선택적 HTTPS 캐시 실측 대시보드</h1>
+    <p class="sub">생성 시각: 2026-12-01 13:31:21 · Origin 지연 20 ms · Working Set 336 KB</p>
+
+    <h2>성능 비교 요약표</h2>
+    <table>
+      <thead>
+        <tr><th>시나리오</th><th>총 시간</th><th>처리량</th><th>평균 지연</th><th>p95 지연</th><th>적중률</th><th>절감 대역폭</th></tr>
+      </thead>
+      <tbody><tr><td><strong>1. Single-Thread (No Cache)</strong></td><td>0.717 s</td><td>41.84 r/s</td><td>207.20 ms</td><td>270.54 ms</td><td>0.0%</td><td>0.0 KB</td></tr><tr><td><strong>2. Multi-Thread  (No Cache)</strong></td><td>0.134 s</td><td>224.27 r/s</td><td>30.40 ms</td><td>46.99 ms</td><td>0.0%</td><td>0.0 KB</td></tr><tr><td><strong>3. Multi-Thread + LRU Cache</strong></td><td>0.048 s</td><td>625.93 r/s</td><td>11.98 ms</td><td>27.98 ms</td><td>56.7%</td><td>979.5 KB</td></tr></tbody>
+    </table>
+
+    <div class="chart-box"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" role="img">
+<rect width="100%" height="100%" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+<text x="28" y="34" fill="#f8fafc" font-size="16" font-weight="700" font-family="Malgun Gothic, sans-serif">1. 실행 모드별 응답 지연 (Avg / p95 ms) 및 처리량(RPS)</text>
+<text x="28" y="54" fill="#94a3b8" font-size="12" font-family="Malgun Gothic, sans-serif">Single-Thread vs Multi-Thread vs Multi-Thread + LRU Cache</text>
+<rect x="590" y="22" width="12" height="12" rx="2" fill="#38bdf8"/>
+<text x="608" y="32" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">Avg Latency (ms)</text>
+<rect x="720" y="22" width="12" height="12" rx="2" fill="#f59e0b"/>
+<text x="738" y="32" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">p95 Latency (ms)</text>
+<line x1="76" y1="312.0" x2="820" y2="312.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="316.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="sans-serif">0 ms</text>
+<line x1="76" y1="256.0" x2="820" y2="256.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="260.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="sans-serif">85 ms</text>
+<line x1="76" y1="200.0" x2="820" y2="200.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="204.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="sans-serif">169 ms</text>
+<line x1="76" y1="144.0" x2="820" y2="144.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="148.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="sans-serif">254 ms</text>
+<line x1="76" y1="88.0" x2="820" y2="88.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="92.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="sans-serif">338 ms</text>
+<rect x="140.0" y="174.8" width="54" height="137.2" rx="4" fill="#38bdf8"/>
+<text x="167.0" y="168.8" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700" font-family="sans-serif">207.2</text>
+<rect x="206.0" y="132.8" width="54" height="179.2" rx="4" fill="#f59e0b"/>
+<text x="233.0" y="126.8" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="700" font-family="sans-serif">270.5</text>
+<rect x="128.0" y="64.0" width="144" height="20" rx="10" fill="#172554" stroke="#38bdf8" stroke-width="1"/>
+<text x="200.0" y="78.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">41.8 r/s | Hit 0%</text>
+<text x="200.0" y="334" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="Malgun Gothic, sans-serif">Single-Thread</text>
+<text x="200.0" y="350" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="Malgun Gothic, sans-serif">(No Cache)</text>
+<rect x="388.0" y="291.9" width="54" height="20.1" rx="4" fill="#38bdf8"/>
+<text x="415.0" y="285.9" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700" font-family="sans-serif">30.4</text>
+<rect x="454.0" y="280.9" width="54" height="31.1" rx="4" fill="#f59e0b"/>
+<text x="481.0" y="274.9" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="700" font-family="sans-serif">47.0</text>
+<rect x="376.0" y="64.0" width="144" height="20" rx="10" fill="#172554" stroke="#38bdf8" stroke-width="1"/>
+<text x="448.0" y="78.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">224.3 r/s | Hit 0%</text>
+<text x="448.0" y="334" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="Malgun Gothic, sans-serif">Multi-Thread</text>
+<text x="448.0" y="350" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="Malgun Gothic, sans-serif">(No Cache)</text>
+<rect x="636.0" y="304.1" width="54" height="7.9" rx="4" fill="#38bdf8"/>
+<text x="663.0" y="298.1" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700" font-family="sans-serif">12.0</text>
+<rect x="702.0" y="293.5" width="54" height="18.5" rx="4" fill="#f59e0b"/>
+<text x="729.0" y="287.5" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="700" font-family="sans-serif">28.0</text>
+<rect x="624.0" y="64.0" width="144" height="20" rx="10" fill="#172554" stroke="#38bdf8" stroke-width="1"/>
+<text x="696.0" y="78.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">625.9 r/s | Hit 57%</text>
+<text x="696.0" y="334" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="Malgun Gothic, sans-serif">Multi-Thread</text>
+<text x="696.0" y="350" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="Malgun Gothic, sans-serif">+ LRU Cache</text>
+</svg></div>
+    <div class="chart-box"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 370" width="860" height="370" role="img">
+<rect width="100%" height="100%" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+<text x="28" y="34" fill="#f8fafc" font-size="16" font-weight="700" font-family="Malgun Gothic, sans-serif">2. 스레드 한도(BoundedSemaphore)별 처리량(RPS) 및 p95 지연</text>
+<text x="28" y="54" fill="#94a3b8" font-size="12" font-family="Malgun Gothic, sans-serif">동시 요청 32건(Concurrency=32, No Cache) 조건에서 워커 스레드 상한 튜닝 결과</text>
+<rect x="575" y="42" width="12" height="12" rx="2" fill="#0284c7"/>
+<text x="593" y="52" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">Throughput (req/s)</text>
+<line x1="715" y1="48" x2="735" y2="48" stroke="#f59e0b" stroke-width="3"/>
+<circle cx="725" cy="48" r="4" fill="#f59e0b"/>
+<text x="742" y="52" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">p95 Latency (ms)</text>
+<line x1="76" y1="308.0" x2="784" y2="308.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="312.0" text-anchor="end" fill="#7dd3fc" font-size="11" font-family="sans-serif">0 r/s</text>
+<text x="794" y="312.0" text-anchor="start" fill="#fcd34d" font-size="11" font-family="sans-serif">0 ms</text>
+<line x1="76" y1="252.5" x2="784" y2="252.5" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="256.5" text-anchor="end" fill="#7dd3fc" font-size="11" font-family="sans-serif">274 r/s</text>
+<text x="794" y="256.5" text-anchor="start" fill="#fcd34d" font-size="11" font-family="sans-serif">53 ms</text>
+<line x1="76" y1="197.0" x2="784" y2="197.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="201.0" text-anchor="end" fill="#7dd3fc" font-size="11" font-family="sans-serif">547 r/s</text>
+<text x="794" y="201.0" text-anchor="start" fill="#fcd34d" font-size="11" font-family="sans-serif">106 ms</text>
+<line x1="76" y1="141.5" x2="784" y2="141.5" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="145.5" text-anchor="end" fill="#7dd3fc" font-size="11" font-family="sans-serif">821 r/s</text>
+<text x="794" y="145.5" text-anchor="start" fill="#fcd34d" font-size="11" font-family="sans-serif">158 ms</text>
+<line x1="76" y1="86.0" x2="784" y2="86.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="90.0" text-anchor="end" fill="#7dd3fc" font-size="11" font-family="sans-serif">1095 r/s</text>
+<text x="794" y="90.0" text-anchor="start" fill="#fcd34d" font-size="11" font-family="sans-serif">211 ms</text>
+<rect x="120.8" y="274.4" width="52" height="33.6" rx="4" fill="#0284c7" opacity="0.88"/>
+<text x="146.8" y="300.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">165.7</text>
+<text x="146.8" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">limit=4</text>
+<rect x="262.4" y="248.6" width="52" height="59.4" rx="4" fill="#0284c7" opacity="0.88"/>
+<text x="288.4" y="300.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">293.0</text>
+<text x="288.4" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">limit=8</text>
+<rect x="404.0" y="215.3" width="52" height="92.7" rx="4" fill="#0284c7" opacity="0.88"/>
+<text x="430.0" y="300.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">457.2</text>
+<text x="430.0" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">limit=16</text>
+<rect x="545.6" y="132.0" width="52" height="176.0" rx="4" fill="#0284c7" opacity="0.88"/>
+<text x="571.6" y="300.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">868.0</text>
+<text x="571.6" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">limit=32</text>
+<rect x="687.2" y="130.4" width="52" height="177.6" rx="4" fill="#0284c7" opacity="0.88"/>
+<text x="713.2" y="300.0" text-anchor="middle" fill="#e0f2fe" font-size="10.5" font-weight="700" font-family="sans-serif">875.9</text>
+<text x="713.2" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">limit=64</text>
+<polyline fill="none" stroke="#f59e0b" stroke-width="3" points="146.8,130.4 288.4,200.7 430.0,259.2 571.6,278.1 713.2,279.3"/>
+<circle cx="146.8" cy="130.4" r="5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="146.8" y="120.4" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="sans-serif">168.9ms</text>
+<circle cx="288.4" cy="200.7" r="5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="288.4" y="190.7" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="sans-serif">102.0ms</text>
+<circle cx="430.0" cy="259.2" r="5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="430.0" y="249.2" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="sans-serif">46.4ms</text>
+<circle cx="571.6" cy="278.1" r="5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="571.6" y="268.1" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="sans-serif">28.5ms</text>
+<circle cx="713.2" cy="279.3" r="5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>
+<text x="713.2" y="269.3" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700" font-family="sans-serif">27.3ms</text>
+</svg></div>
+    <div class="chart-box"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 370" width="860" height="370" role="img">
+<rect width="100%" height="100%" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+<text x="28" y="34" fill="#f8fafc" font-size="16" font-weight="700" font-family="Malgun Gothic, sans-serif">3. 캐시 용량 상한(max_bytes)별 적중률(%) 및 축출(Evictions) 변화</text>
+<text x="28" y="54" fill="#94a3b8" font-size="12" font-family="Malgun Gothic, sans-serif">Working Set 336 KB (6종 리소스 x 36회 요청) 기준 바이트 용량별 LRU 효율</text>
+<rect x="575" y="42" width="12" height="12" rx="2" fill="#10b981"/>
+<text x="593" y="52" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">Hit Ratio (%)</text>
+<line x1="695" y1="48" x2="715" y2="48" stroke="#ef4444" stroke-width="3"/>
+<circle cx="705" cy="48" r="4" fill="#ef4444"/>
+<text x="722" y="52" fill="#e2e8f0" font-size="11.5" font-family="Malgun Gothic, sans-serif">Evictions (count)</text>
+<line x1="76" y1="308.0" x2="784" y2="308.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="312.0" text-anchor="end" fill="#6ee7b7" font-size="11" font-family="sans-serif">0%</text>
+<text x="794" y="312.0" text-anchor="start" fill="#fca5a5" font-size="11" font-family="sans-serif">0</text>
+<line x1="76" y1="252.5" x2="784" y2="252.5" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="256.5" text-anchor="end" fill="#6ee7b7" font-size="11" font-family="sans-serif">25%</text>
+<text x="794" y="256.5" text-anchor="start" fill="#fca5a5" font-size="11" font-family="sans-serif">10</text>
+<line x1="76" y1="197.0" x2="784" y2="197.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="201.0" text-anchor="end" fill="#6ee7b7" font-size="11" font-family="sans-serif">50%</text>
+<text x="794" y="201.0" text-anchor="start" fill="#fca5a5" font-size="11" font-family="sans-serif">20</text>
+<line x1="76" y1="141.5" x2="784" y2="141.5" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="145.5" text-anchor="end" fill="#6ee7b7" font-size="11" font-family="sans-serif">75%</text>
+<text x="794" y="145.5" text-anchor="start" fill="#fca5a5" font-size="11" font-family="sans-serif">30</text>
+<line x1="76" y1="86.0" x2="784" y2="86.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="90.0" text-anchor="end" fill="#6ee7b7" font-size="11" font-family="sans-serif">100%</text>
+<text x="794" y="90.0" text-anchor="start" fill="#fca5a5" font-size="11" font-family="sans-serif">40</text>
+<rect x="135.5" y="301.8" width="58" height="6.2" rx="4" fill="#10b981" opacity="0.88"/>
+<text x="164.5" y="293.8" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700" font-family="sans-serif">2.8%</text>
+<text x="164.5" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">128 KB</text>
+<rect x="312.5" y="227.8" width="58" height="80.2" rx="4" fill="#10b981" opacity="0.88"/>
+<text x="341.5" y="219.8" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700" font-family="sans-serif">36.1%</text>
+<text x="341.5" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">256 KB</text>
+<rect x="489.5" y="190.8" width="58" height="117.2" rx="4" fill="#10b981" opacity="0.88"/>
+<text x="518.5" y="182.8" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700" font-family="sans-serif">52.8%</text>
+<text x="518.5" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">512 KB</text>
+<rect x="666.5" y="190.8" width="58" height="117.2" rx="4" fill="#10b981" opacity="0.88"/>
+<text x="695.5" y="182.8" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700" font-family="sans-serif">52.8%</text>
+<text x="695.5" y="332" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700" font-family="sans-serif">2 MB</text>
+<polyline fill="none" stroke="#ef4444" stroke-width="3" points="164.5,130.4 341.5,258.1 518.5,308.0 695.5,308.0"/>
+<circle cx="164.5" cy="130.4" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.5"/>
+<text x="164.5" y="119.4" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700" font-family="sans-serif">32건</text>
+<circle cx="341.5" cy="258.1" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.5"/>
+<text x="341.5" y="247.1" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700" font-family="sans-serif">9건</text>
+<circle cx="518.5" cy="308.0" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.5"/>
+<text x="518.5" y="297.0" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700" font-family="sans-serif">0건</text>
+<circle cx="695.5" cy="308.0" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.5"/>
+<text x="695.5" y="297.0" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700" font-family="sans-serif">0건</text>
+</svg></div>
+
+    <h2>GitHub 후보 도메인 실측 결과 (선택적 MITM 대상 선정 근거)</h2>
+    <table>
+      <thead>
+        <tr><th>대상</th><th>호스트</th><th>Status</th><th>크기(B)</th><th>지연</th><th>Cache-Control</th><th>Set-Cookie</th><th>권장 분기</th></tr>
+      </thead>
+      <tbody><tr><td>GitHub 저장소 HTML</td><td><code>github.com</code></td><td>200</td><td>285,933</td><td>509.55 ms</td><td><code>max-age=0, private, must-revalidate</code></td><td>YES</td><td><span class='tag-no'>TUNNEL_ONLY_NO_CACHE</span></td></tr><tr><td>GitHub 정적 에셋 (SVG)</td><td><code>github.githubassets.com</code></td><td>200</td><td>959</td><td>45.29 ms</td><td><code>-</code></td><td>NO</td><td><span class='tag-ok'>MITM_CACHE_TARGET</span></td></tr><tr><td>GitHub 아바타 이미지</td><td><code>avatars.githubusercontent.com</code></td><td>200</td><td>3,232</td><td>29.34 ms</td><td><code>max-age=300</code></td><td>NO</td><td><span class='tag-ok'>MITM_CACHE_TARGET</span></td></tr><tr><td>GitHub Raw (README.md)</td><td><code>raw.githubusercontent.com</code></td><td>200</td><td>12,273</td><td>34.12 ms</td><td><code>max-age=300</code></td><td>NO</td><td><span class='tag-ok'>MITM_CACHE_TARGET</span></td></tr><tr><td>GitHub Raw (10주차 보고서)</td><td><code>raw.githubusercontent.com</code></td><td>200</td><td>6,226</td><td>258.31 ms</td><td><code>max-age=300</code></td><td>NO</td><td><span class='tag-ok'>MITM_CACHE_TARGET</span></td></tr><tr><td>GitHub REST API JSON</td><td><code>api.github.com</code></td><td>200</td><td>6,234</td><td>325.83 ms</td><td><code>public, max-age=60, s-maxage=60</code></td><td>NO</td><td><span class='tag-ok'>MITM_CACHE_TARGET</span></td></tr></tbody>
+    </table>
+
+    <h2>Wireshark 패킷 분석 검증 3장면 체크리스트</h2>
+    <div class="ws-box">
+      1. <strong>비대상 도메인(Tunnel)</strong>: <code>CONNECT</code> → <code>200 Connection Established</code> 이후 Client ↔ Proxy ↔ Origin 양방향 TLS 암호화 터널 중계 확인<br/>
+      2. <strong>지정 도메인 1차 요청(Cache MISS)</strong>: Client ↔ Proxy TLS 세션과 함께 <strong>Proxy ↔ Origin TLS Handshake 및 데이터 패킷 발생</strong> 확인<br/>
+      3. <strong>지정 도메인 2차 요청(Cache HIT)</strong>: Client ↔ Proxy TLS 응답만 발생하고 <strong>Proxy ↔ Origin 구간 패킷 0건</strong> (원서버 미접속 입증)
+    </div>
+  </div>
+</body>
+</html>
