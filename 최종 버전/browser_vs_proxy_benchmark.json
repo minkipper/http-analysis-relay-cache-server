@@ -1,0 +1,540 @@
+{
+  "direct_nocache": [
+    {
+      "ttfb_ms": 9.8,
+      "dcl_ms": 106.7,
+      "load_ms": 109.3,
+      "wall_ms": 116.35,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "NoCache"
+    },
+    {
+      "ttfb_ms": 9.1,
+      "dcl_ms": 89.5,
+      "load_ms": 92,
+      "wall_ms": 97.51,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "NoCache"
+    },
+    {
+      "ttfb_ms": 9.7,
+      "dcl_ms": 92.2,
+      "load_ms": 94.9,
+      "wall_ms": 100.72,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "NoCache"
+    }
+  ],
+  "browser_cache_same_user": [
+    {
+      "ttfb_ms": 10.9,
+      "dcl_ms": 91,
+      "load_ms": 93.7,
+      "wall_ms": 99.8,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "Cold"
+    },
+    {
+      "ttfb_ms": 9.1,
+      "dcl_ms": 101.1,
+      "load_ms": 104.9,
+      "wall_ms": 111.09,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "Warm"
+    },
+    {
+      "ttfb_ms": 9.7,
+      "dcl_ms": 76.5,
+      "load_ms": 82.8,
+      "wall_ms": 88.04,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "Warm"
+    },
+    {
+      "ttfb_ms": 10.5,
+      "dcl_ms": 85.4,
+      "load_ms": 92,
+      "wall_ms": 98.28,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 4,
+      "state": "Warm"
+    }
+  ],
+  "browser_cache_new_user": [
+    {
+      "ttfb_ms": 9.5,
+      "dcl_ms": 85.8,
+      "load_ms": 93.2,
+      "wall_ms": 99.95,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "NewUserCold"
+    },
+    {
+      "ttfb_ms": 19.2,
+      "dcl_ms": 122,
+      "load_ms": 125.3,
+      "wall_ms": 132.12,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "NewUserCold"
+    },
+    {
+      "ttfb_ms": 11,
+      "dcl_ms": 88,
+      "load_ms": 96.5,
+      "wall_ms": 102.18,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "NewUserCold"
+    }
+  ],
+  "proxy_static_only_report": {
+    "total_requests": 126,
+    "cache_hits": 58,
+    "cache_misses": 26,
+    "cache_revalidated_304": 55,
+    "cache_uncacheable": 8,
+    "cache_rejected_oversize": 0,
+    "hit_ratio_pct": 69.05,
+    "blocked_requests": 0,
+    "errors": 0,
+    "active_threads": 0,
+    "peak_concurrent_threads": 12,
+    "saved_bandwidth_bytes": 151834,
+    "avg_hit_latency_ms": 11.295,
+    "p50_hit_latency_ms": 10.23,
+    "p95_hit_latency_ms": 20.418,
+    "avg_miss_latency_ms": 34.45,
+    "p50_miss_latency_ms": 10.306,
+    "p95_miss_latency_ms": 111.353,
+    "avg_tcp_handshake_rtt_ms": 3.084,
+    "cache_speedup_factor": 3.05,
+    "cache_lock_acquisitions": 162,
+    "avg_cache_lock_wait_ms": 0.0004,
+    "max_cache_lock_wait_ms": 0.001,
+    "cache_engine_stats": {
+      "items": 18,
+      "bytes_used": 48361,
+      "max_bytes": 10485760,
+      "hits": 3,
+      "misses": 26,
+      "evictions": 0,
+      "rejected": 0,
+      "expired": 55
+    },
+    "max_threads": 64,
+    "https_tunnel_sessions": 42,
+    "https_tls_sessions": 24,
+    "https_cache_hits": 55,
+    "https_cache_misses": 21,
+    "https_revalidated_304": 55,
+    "https_policy_skipped": 4,
+    "cache_policy_stats": {
+      "targets": [
+        "docs.python.org"
+      ],
+      "static_only": true,
+      "allow_html": false,
+      "block_request_cookie": true,
+      "domain_decisions": {
+        "deny:not_in_targets": 34,
+        "deny:never_mitm_domain:accounts.google.com": 8,
+        "ok:target_matched:docs.python.org": 24
+      },
+      "lookup_decisions": {
+        "ok:request_eligible": 76
+      },
+      "store_decisions": {
+        "deny:non_static_mime:text/html": 4,
+        "ok:static_mime:text/css": 6,
+        "ok:static_mime:application/javascript": 10,
+        "ok:static_mime:image/svg+xml": 1
+      }
+    },
+    "upstream_http_pool": {
+      "hits": 3,
+      "misses": 2,
+      "discards": 0,
+      "pooled_connections": 2,
+      "reuse_ratio_pct": 60.0
+    },
+    "upstream_tls_pool": {
+      "hits": 70,
+      "misses": 6,
+      "discards": 0,
+      "pooled_connections": 6,
+      "reuse_ratio_pct": 92.11,
+      "enabled": true
+    }
+  },
+  "proxy_static_only": [
+    {
+      "ttfb_ms": 48.6,
+      "dcl_ms": 186.6,
+      "load_ms": 189.2,
+      "wall_ms": 191.92,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "Cold",
+      "proxy_cum_hits": 1,
+      "proxy_cum_misses": 18,
+      "tls_pool_reuse_pct": 68.42
+    },
+    {
+      "ttfb_ms": 9.5,
+      "dcl_ms": 85.4,
+      "load_ms": 87.3,
+      "wall_ms": 89.6,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 19,
+      "proxy_cum_misses": 19,
+      "tls_pool_reuse_pct": 84.21
+    },
+    {
+      "ttfb_ms": 10.4,
+      "dcl_ms": 123.6,
+      "load_ms": 125.7,
+      "wall_ms": 128.05,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 37,
+      "proxy_cum_misses": 20,
+      "tls_pool_reuse_pct": 89.47
+    },
+    {
+      "ttfb_ms": 12.2,
+      "dcl_ms": 132.1,
+      "load_ms": 134.4,
+      "wall_ms": 137.04,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 4,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 55,
+      "proxy_cum_misses": 21,
+      "tls_pool_reuse_pct": 92.11
+    }
+  ],
+  "proxy_allow_html_report": {
+    "total_requests": 122,
+    "cache_hits": 61,
+    "cache_misses": 23,
+    "cache_revalidated_304": 58,
+    "cache_uncacheable": 4,
+    "cache_rejected_oversize": 0,
+    "hit_ratio_pct": 72.62,
+    "blocked_requests": 0,
+    "errors": 0,
+    "active_threads": 0,
+    "peak_concurrent_threads": 11,
+    "saved_bandwidth_bytes": 165606,
+    "avg_hit_latency_ms": 10.619,
+    "p50_hit_latency_ms": 9.782,
+    "p95_hit_latency_ms": 19.744,
+    "avg_miss_latency_ms": 45.834,
+    "p50_miss_latency_ms": 19.243,
+    "p95_miss_latency_ms": 122.903,
+    "avg_tcp_handshake_rtt_ms": 3.341,
+    "cache_speedup_factor": 4.32,
+    "cache_lock_acquisitions": 166,
+    "avg_cache_lock_wait_ms": 0.0004,
+    "max_cache_lock_wait_ms": 0.0018,
+    "cache_engine_stats": {
+      "items": 19,
+      "bytes_used": 52937,
+      "max_bytes": 10485760,
+      "hits": 3,
+      "misses": 23,
+      "evictions": 0,
+      "rejected": 0,
+      "expired": 58
+    },
+    "max_threads": 64,
+    "https_tunnel_sessions": 38,
+    "https_tls_sessions": 24,
+    "https_cache_hits": 58,
+    "https_cache_misses": 18,
+    "https_revalidated_304": 58,
+    "https_policy_skipped": 0,
+    "cache_policy_stats": {
+      "targets": [
+        "docs.python.org"
+      ],
+      "static_only": true,
+      "allow_html": true,
+      "block_request_cookie": true,
+      "domain_decisions": {
+        "deny:not_in_targets": 31,
+        "deny:never_mitm_domain:accounts.google.com": 7,
+        "ok:target_matched:docs.python.org": 24
+      },
+      "lookup_decisions": {
+        "ok:request_eligible": 76
+      },
+      "store_decisions": {
+        "ok:html_mime:text/html": 1,
+        "ok:static_mime:text/css": 6,
+        "ok:static_mime:application/javascript": 10,
+        "ok:static_mime:image/svg+xml": 1
+      }
+    },
+    "upstream_http_pool": {
+      "hits": 3,
+      "misses": 2,
+      "discards": 0,
+      "pooled_connections": 2,
+      "reuse_ratio_pct": 60.0
+    },
+    "upstream_tls_pool": {
+      "hits": 70,
+      "misses": 6,
+      "discards": 0,
+      "pooled_connections": 6,
+      "reuse_ratio_pct": 92.11,
+      "enabled": true
+    }
+  },
+  "proxy_allow_html": [
+    {
+      "ttfb_ms": 53.1,
+      "dcl_ms": 215.3,
+      "load_ms": 217.8,
+      "wall_ms": 220.22,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "Cold",
+      "proxy_cum_hits": 1,
+      "proxy_cum_misses": 18,
+      "tls_pool_reuse_pct": 68.42
+    },
+    {
+      "ttfb_ms": 14.7,
+      "dcl_ms": 117.6,
+      "load_ms": 120,
+      "wall_ms": 122.7,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 20,
+      "proxy_cum_misses": 18,
+      "tls_pool_reuse_pct": 84.21
+    },
+    {
+      "ttfb_ms": 8.6,
+      "dcl_ms": 101.5,
+      "load_ms": 104,
+      "wall_ms": 106.49,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 39,
+      "proxy_cum_misses": 18,
+      "tls_pool_reuse_pct": 89.47
+    },
+    {
+      "ttfb_ms": 12,
+      "dcl_ms": 133.7,
+      "load_ms": 136,
+      "wall_ms": 138.31,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 4,
+      "state": "Warm(Shared)",
+      "proxy_cum_hits": 58,
+      "proxy_cum_misses": 18,
+      "tls_pool_reuse_pct": 92.11
+    }
+  ],
+  "hybrid_same_user_report": {
+    "total_requests": 120,
+    "cache_hits": 3,
+    "cache_misses": 78,
+    "cache_revalidated_304": 0,
+    "cache_uncacheable": 60,
+    "cache_rejected_oversize": 0,
+    "hit_ratio_pct": 3.7,
+    "blocked_requests": 0,
+    "errors": 0,
+    "active_threads": 0,
+    "peak_concurrent_threads": 11,
+    "saved_bandwidth_bytes": 44967,
+    "avg_hit_latency_ms": 0.148,
+    "p50_hit_latency_ms": 0.15,
+    "p95_hit_latency_ms": 0.162,
+    "avg_miss_latency_ms": 19.808,
+    "p50_miss_latency_ms": 10.729,
+    "p95_miss_latency_ms": 81.133,
+    "avg_tcp_handshake_rtt_ms": 3.237,
+    "cache_speedup_factor": 134.14,
+    "cache_lock_acquisitions": 116,
+    "avg_cache_lock_wait_ms": 0.0004,
+    "max_cache_lock_wait_ms": 0.0015,
+    "cache_engine_stats": {
+      "items": 2,
+      "bytes_used": 16295,
+      "max_bytes": 10485760,
+      "hits": 3,
+      "misses": 62,
+      "evictions": 0,
+      "rejected": 0,
+      "expired": 16
+    },
+    "max_threads": 64,
+    "https_tunnel_sessions": 39,
+    "https_tls_sessions": 24,
+    "https_cache_hits": 0,
+    "https_cache_misses": 73,
+    "https_revalidated_304": 0,
+    "https_policy_skipped": 56,
+    "cache_policy_stats": {
+      "targets": [
+        "docs.python.org"
+      ],
+      "static_only": true,
+      "allow_html": false,
+      "block_request_cookie": true,
+      "domain_decisions": {
+        "deny:not_in_targets": 29,
+        "deny:never_mitm_domain:accounts.google.com": 10,
+        "ok:target_matched:docs.python.org": 24
+      },
+      "lookup_decisions": {
+        "ok:request_eligible": 73
+      },
+      "store_decisions": {
+        "deny:non_static_mime:text/html": 1,
+        "ok:static_mime:text/css": 6,
+        "ok:static_mime:application/javascript": 10,
+        "ok:static_mime:image/svg+xml": 1,
+        "deny:status_304": 55
+      }
+    },
+    "upstream_http_pool": {
+      "hits": 3,
+      "misses": 2,
+      "discards": 0,
+      "pooled_connections": 2,
+      "reuse_ratio_pct": 60.0
+    },
+    "upstream_tls_pool": {
+      "hits": 67,
+      "misses": 6,
+      "discards": 0,
+      "pooled_connections": 6,
+      "reuse_ratio_pct": 91.78,
+      "enabled": true
+    }
+  },
+  "hybrid_same_user": [
+    {
+      "ttfb_ms": 40.3,
+      "dcl_ms": 179.5,
+      "load_ms": 181.7,
+      "wall_ms": 184.18,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 0,
+      "network_requests": 19,
+      "failed_requests": 0,
+      "run": 1,
+      "state": "Cold"
+    },
+    {
+      "ttfb_ms": 10.3,
+      "dcl_ms": 81.6,
+      "load_ms": 83.8,
+      "wall_ms": 86.36,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 2,
+      "state": "Warm"
+    },
+    {
+      "ttfb_ms": 11.1,
+      "dcl_ms": 83.9,
+      "load_ms": 86.2,
+      "wall_ms": 88.52,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 3,
+      "state": "Warm"
+    },
+    {
+      "ttfb_ms": 9.4,
+      "dcl_ms": 90.2,
+      "load_ms": 92.9,
+      "wall_ms": 95.39,
+      "total_requests": 19,
+      "browser_disk_cache_hits": 2,
+      "network_requests": 17,
+      "failed_requests": 0,
+      "run": 4,
+      "state": "Warm"
+    }
+  ]
+}
