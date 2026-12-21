@@ -44,7 +44,7 @@ python src/lru_cache.py                           # O(1) LRU + TTL 단위 검증
 | **`LRU_캐시_프록시_서버_소개영상.mp4`** | 최종 완성본 발표·시연 영상 (60fps, `35.9 MB`) |
 | `src/` | 최신 8개 분산 모듈 원본(`proxy.py`, `http_parser.py`, `lru_cache.py`, `role_d_concurrency.py`, `pki.py`, `tls_session.py`, `cache_policy.py`, `integrated_https_proxy.py`) 및 성능 분석 도구(`role4_analysis.py`) |
 | `data/` | Chrome CDP 실측 원시 JSON/CSV(`browser_vs_proxy_benchmark.json`, `docs_python_1212v2_cdp_benchmark.csv`), Wireshark 3장면 분석 요약(`wireshark_3scenes_summary.json`), 내부 스윕 벤치마크(`benchmark_summary.csv`, `domain_probe.csv`, `performance_report.html`) |
-| `docs/` | 14주차 최종 보고서(`14주차_보고서.pdf`/`.md`), 최종 발표 슬라이드(`CACHE_COW_최종발표_슬라이드_시안.pdf`, `최종발표_슬라이드_시안.html`) |
+| `docs/` | 14주차 최종 보고서(`14주차_보고서.pdf`/`.md`), 초기 README 대비 차이점 보고서(`초기_README_대비_최종구현_차이점_보고서.pdf`/`.md`), 최종 발표 슬라이드(`CACHE_COW_최종발표_슬라이드_시안.pdf`, `최종발표_슬라이드_시안.html`) |
 | `.env.example` | Upstage Solar AI 에이전트용 선택 환경변수 예시 파일 |
 
 ---
@@ -53,3 +53,4 @@ python src/lru_cache.py                           # O(1) LRU + TTL 단위 검증
 * **14주차 최종 보고서:** [`../14주차/14주차_보고서.md`](../14주차/14주차_보고서.md) ([PDF](docs/14주차_보고서.pdf))
 * **브라우저 vs 프록시 비교 보고서:** [`브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf`](브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf) ([Markdown](브라우저_캐싱_vs_프록시_캐싱_비교_보고서.md))
 * **최종 발표 슬라이드:** [`docs/CACHE_COW_최종발표_슬라이드_시안.pdf`](docs/CACHE_COW_최종발표_슬라이드_시안.pdf)
+* **초기 README 대비 최종 구현 차이점 보고서:** [`docs/초기_README_대비_최종구현_차이점_보고서.pdf`](docs/초기_README_대비_최종구현_차이점_보고서.pdf) ([Markdown](docs/초기_README_대비_최종구현_차이점_보고서.md))
