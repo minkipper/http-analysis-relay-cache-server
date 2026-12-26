@@ -1194,7 +1194,11 @@ def _start_mock_origin(delay_sec: float = 0.0):
             self.end_headers()
             self.wfile.write(body)
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockOriginHandler)
+    class _MockOriginServer(http.server.ThreadingHTTPServer):
+        # Default backlog (5) drops connections in the 32-thread stress test.
+        request_queue_size = 128
+
+    httpd = _MockOriginServer(("127.0.0.1", 0), _MockOriginHandler)
     th = threading.Thread(target=httpd.serve_forever, daemon=True)
     th.start()
     return httpd, httpd.server_address[1], state
