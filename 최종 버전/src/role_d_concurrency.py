@@ -1496,6 +1496,221 @@ class SolarProxyAgent:
         }
 
 
+class CacheTuningAgent(SolarProxyAgent):
+    """
+    운영 중인 프록시의 구간별 지표를 보고 LRU 캐시 설정을 조정하는 에이전트.
+
+    구간 측정 -> 결정(Solar, 키가 없으면 고정 규칙) -> 적용 -> 예열 구간 1회 건너뜀 -> 재측정
+    -> 적중률이 margin_pct 넘게 떨어졌으면 이전 설정으로 되돌림.
+    되돌리기와 용량 한계는 LLM이 아니라 코드가 강제합니다.
+    """
+
+    TOOLS = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_window_metrics",
+                "description": (
+                    "직전 측정 구간의 적중률(정책상 비캐시 응답 제외), 축출 수, 크기 초과로 저장이 거부된 수, "
+                    "현재 캐시 설정과 허용 범위, 최근 조정 이력을 조회합니다."
+                ),
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_cache_policy",
+                "description": "LRU 캐시 설정을 변경합니다. 구간마다 한 번만 적용되며 허용 범위를 벗어난 값은 잘립니다.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "max_bytes": {"type": "integer", "description": "새 전체 캐시 용량 상한 (bytes)"},
+                        "max_item_bytes": {"type": "integer", "description": "새 단일 항목 상한 (bytes)"},
+                        "reason": {"type": "string", "description": "지표를 근거로 한 변경 이유 (한 문장)"},
+                    },
+                    "required": ["reason"],
+                },
+            },
+        },
+    ]
+
+    GOAL = (
+        "너는 지금 운영 중인 프록시의 캐시를 관리하고 있어. get_window_metrics로 직전 구간을 확인하고, "
+        "적중률을 높일 수 있다고 판단될 때만 update_cache_policy를 한 번 호출해. "
+        "메모리도 비용이므로 근거가 없으면 변경하지 마. 마지막에 판단 이유를 한 문장으로 답해."
+    )
+
+    def __init__(
+        self,
+        server: MultiThreadedProxyServer,
+        api_key: str = None,
+        model: str = None,
+        base_url: str = None,
+        interval_sec: float = 30.0,
+        min_requests: int = 20,
+        margin_pct: float = 2.0,
+        max_bytes_cap: int = 256 * 1024 * 1024,
+    ):
+        super().__init__(server=server, api_key=api_key, model=model, base_url=base_url)
+        self.interval_sec = interval_sec
+        self.min_requests = min_requests
+        self.margin_pct = margin_pct
+        initial = self._config()
+        self.min_bytes = min(1024 * 1024, initial["max_bytes"])
+        self.max_bytes_cap = max(max_bytes_cap, initial["max_bytes"])
+        self.history = deque(maxlen=1000)
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._window = None
+        self._pending = None  # 평가를 기다리는 변경: {"before", "after", "hit_ratio_pct", "settled"}
+        self._last_rolled_back = None
+        self._baseline = self._counters()
+
+    # ---------- 측정 ----------
+    def _config(self) -> dict:
+        engine = self.server.sync.cache_engine
+        return {"max_bytes": engine.max_bytes, "max_item_bytes": engine.max_item_bytes}
+
+    def _counters(self) -> dict:
+        report = self.server.sync.get_benchmark_report()
+        engine = report["cache_engine_stats"]
+        return {
+            "hits": report["cache_hits"],
+            # 정책상 저장할 수 없는 응답은 캐시 설정으로 개선할 수 없으므로 제외
+            "misses": report["cache_misses"] - report["cache_uncacheable"],
+            "evictions": engine["evictions"],
+            "rejected_oversize": engine["rejected"],
+            "errors": report["errors"],
+        }
+
+    def _measure(self) -> dict:
+        now = self._counters()
+        window = {key: max(0, now[key] - self._baseline[key]) for key in now}
+        window["requests"] = window["hits"] + window["misses"]
+        window["hit_ratio_pct"] = (
+            round(window["hits"] / window["requests"] * 100, 2) if window["requests"] else 0.0
+        )
+        return window
+
+    # ---------- 결정과 적용 ----------
+    def dispatch_tool(self, name: str, arguments: dict = None) -> dict:
+        if name == "get_window_metrics":
+            return {
+                "window": self._window,
+                "config": self._config(),
+                "bytes_used": self.server.sync.safe_cache_stats()["bytes_used"],
+                "allowed_max_bytes": [self.min_bytes, self.max_bytes_cap],
+                "recent_history": list(self.history)[-5:],
+            }
+        if name == "update_cache_policy":
+            try:
+                return self._apply(arguments or {})
+            except (TypeError, ValueError, OverflowError) as exc:
+                return {"error": f"Invalid arguments: {exc}"}
+        return {"error": f"Unknown tool: {name}"}
+
+    def _apply(self, args: dict) -> dict:
+        if self._stop_event.is_set():
+            return {"error": "Proxy is shutting down"}
+        if self._pending is not None:
+            return {"error": "Only one change is allowed per window"}
+
+        before = self._config()
+        max_bytes = before["max_bytes"] if args.get("max_bytes") is None else int(args["max_bytes"])
+        item = before["max_item_bytes"] if args.get("max_item_bytes") is None else int(args["max_item_bytes"])
+        if max_bytes <= 0 or item <= 0:
+            raise ValueError("sizes must be positive")
+        max_bytes = min(max(max_bytes, self.min_bytes), self.max_bytes_cap)
+        after = {"max_bytes": max_bytes, "max_item_bytes": min(item, max_bytes)}
+        if after == before:
+            return {"error": "No change from the current config", "config": before}
+        if after == self._last_rolled_back:
+            return {"error": "This config was just rolled back because it lowered the hit ratio"}
+
+        self.server.sync.safe_update_cache_policy(**after)
+        self._pending = {
+            "before": before,
+            "after": after,
+            "hit_ratio_pct": self._window["hit_ratio_pct"],
+            "settled": False,
+        }
+        self._record("tune", before=before, after=after, reason=args.get("reason"))
+        return {"applied": after}
+
+    def _decide_by_rule(self) -> None:
+        """API 키가 없을 때 쓰는 고정 규칙 (LLM 비교 실험의 기준선)."""
+        window, config = self._window, self._config()
+        if window["rejected_oversize"] > 0 and config["max_item_bytes"] < config["max_bytes"]:
+            self._apply({"max_item_bytes": config["max_item_bytes"] * 2, "reason": "크기 초과 거부 발생"})
+        elif window["evictions"] > window["hits"]:
+            self._apply({"max_bytes": config["max_bytes"] * 2, "reason": "축출이 적중보다 많음"})
+
+    def _judge(self) -> None:
+        """조정 전후 적중률을 비교해 유지하거나 되돌립니다."""
+        pending, self._pending = self._pending, None
+        before, after = pending["hit_ratio_pct"], self._window["hit_ratio_pct"]
+        change = {"hit_ratio_before_pct": before, "hit_ratio_after_pct": after}
+        if after < before - self.margin_pct:
+            self.server.sync.safe_update_cache_policy(**pending["before"])
+            self._last_rolled_back = pending["after"]
+            self._record("rollback", before=pending["after"], after=pending["before"], **change)
+        else:
+            self._last_rolled_back = None
+            self._record("confirm", after=pending["after"], **change)
+
+    def tick(self) -> None:
+        """한 번의 측정-결정 주기. 요청이 min_requests보다 적으면 다음 주기까지 구간을 이어 갑니다."""
+        window = self._measure()
+        if window["requests"] < self.min_requests:
+            return
+        self._window = window
+        if self._pending is not None:
+            if self._pending["settled"]:
+                self._judge()
+            else:
+                self._pending["settled"] = True
+        elif self.api_key:
+            try:
+                result = self.run(user_goal=self.GOAL)
+                if self._pending is None:
+                    self._record("keep", reason=result["summary"])
+            except Exception as exc:
+                # 결정에 실패해도 프록시는 현재 설정으로 계속 동작
+                self._record("error", reason=f"{type(exc).__name__}: {exc}")
+        else:
+            self._decide_by_rule()
+        self._baseline = self._counters()
+
+    def _record(self, action: str, reason: str = None, **detail) -> None:
+        entry = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "decider": self.model if self.api_key else "rule",
+            "action": action,
+            "window": self._window,
+            **detail,
+        }
+        if reason:
+            entry["reason"] = " ".join(str(reason).split())[:300]
+        self.history.append(entry)
+        shown = {key: entry[key] for key in entry if key not in ("time", "action", "window")}
+        self.server._log(f"[AGENT {action.upper()}]", json.dumps(shown, ensure_ascii=False))
+
+    # ---------- 실행 ----------
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, name="cache-agent", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop_event.wait(self.interval_sec):
+            self.tick()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+
+
 def analyze_with_solar_agent(report: dict, api_key: str = None) -> str:
     """Upstage Solar API를 호출해 서버 동시성 및 캐시 성능 리포트를 진단합니다 (단발성 호환 API)."""
     if api_key is None:

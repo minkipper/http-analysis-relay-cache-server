@@ -2158,6 +2158,12 @@ def main() -> None:
         action="store_true",
         help="Also show non-target [HTTPS TUNNEL] entries in activity logs",
     )
+    parser.add_argument(
+        "--agent-interval",
+        type=float,
+        default=30.0,
+        help="Seconds between cache-tuning agent rounds while running (default: 30, 0 = off)",
+    )
     parser.add_argument("--save-report", default=None, help="Save final benchmark & policy report JSON to path")
     parser.add_argument("--self-test", action="store_true", help="Run Role 2, Role 3, and Unified 4-Role self-tests")
     args = parser.parse_args()
@@ -2247,6 +2253,14 @@ def main() -> None:
 
     server.show_tunnel_logs = bool(args.verbose_tunnel)
 
+    tuning_agent = None
+    if args.agent_interval > 0 and not args.no_cache:
+        tuning_agent = role_d_concurrency.CacheTuningAgent(
+            server=server, model=solar_model, interval_sec=args.agent_interval
+        )
+        tuning_agent.start()
+        print(f"Cache Tuning    : every {args.agent_interval:g}s ({'Solar' if tuning_agent.api_key else 'rule'})")
+
     control_server = ControlServer(server)
     control_port = control_server.start()
     control_proc = None
@@ -2301,6 +2315,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if tuning_agent is not None:
+            tuning_agent.stop()
         control_server.stop()
         if control_proc is not None and control_proc.poll() is None:
             try:
@@ -2319,6 +2335,8 @@ def main() -> None:
             _restore_and_focus_console_window()
         print(f"{shutdown_reason}\n", flush=True)
         report = server.sync.get_benchmark_report()
+        if tuning_agent is not None:
+            report["agent_history"] = list(tuning_agent.history)
         report_json = json.dumps(report, indent=2, ensure_ascii=False)
         print(report_json, flush=True)
         if args.save_report:
