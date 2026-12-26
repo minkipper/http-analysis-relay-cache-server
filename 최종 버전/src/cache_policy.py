@@ -42,6 +42,8 @@
   python cache_policy.py --check-host ko.wikipedia.org
 """
 
+from __future__ import annotations
+
 import argparse
 from collections import Counter
 from dataclasses import dataclass
@@ -590,12 +592,13 @@ SENSITIVE_QUERY_KEYS = frozenset({
 def parse_headers(raw_head: bytes) -> dict:
     """
     HTTP 헤더 블록(bytes, 첫 줄 포함)을 {소문자 헤더명: [값 목록]} 딕셔너리로 파싱합니다.
-    Set-Cookie, Cache-Control, Vary 처럼 동일 헤더가 여러 줄 오는 경우를 모두 보존합니다.
+    Set-Cookie, Cache-Control, Vary 처럼 동일 헤더가 여러 줄 오는 경우를 모두 보존하며,
+    단독 LF/CR이 섞여 들어온 경우에도 숨겨진 보안 헤더(Cookie/Authorization 등)를 놓치지 않도록 분리 파싱합니다.
     """
     headers = {}
     if not raw_head:
         return headers
-    lines = raw_head.split(b"\r\n")
+    lines = re.split(rb"\r\n|\n|\r", raw_head)
     for line in lines[1:]:
         if not line or b":" not in line:
             continue
@@ -701,7 +704,8 @@ def extract_cache_metadata(
     default_ttl: float = DEFAULT_CACHE_TTL_SECONDS,
 ) -> dict:
     """
-    RFC 9111 공유 캐시 우선순위에 따라 응답에서 TTL(초)과 검증자(ETag, Last-Modified)를 추출합니다.
+    RFC 9111 / RFC 5861 공유 캐시 우선순위에 따라 응답에서 TTL(초),
+    stale-while-revalidate(SWR), must-revalidate 여부 및 검증자(ETag, Last-Modified)를 추출합니다.
       1) Cache-Control: s-maxage
       2) Cache-Control: max-age
       3) Expires - Date(또는 현재 UTC 시각)
@@ -709,7 +713,14 @@ def extract_cache_metadata(
       - 응답에 Age 헤더가 있으면 남은 수명에서 차감합니다.
     """
     if not response_bytes:
-        return {"ttl": default_ttl, "etag": None, "last_modified": None}
+        return {
+            "ttl": default_ttl,
+            "initial_age": 0,
+            "etag": None,
+            "last_modified": None,
+            "swr": None,
+            "must_revalidate": False,
+        }
 
     sep = response_bytes.find(b"\r\n\r\n")
     head = response_bytes[:sep] if sep != -1 else response_bytes
@@ -741,18 +752,56 @@ def extract_cache_metadata(
     if ttl is None:
         ttl = default_ttl
 
-    if ttl is not None and "age" in headers:
+    initial_age = 0
+    if "age" in headers:
         age_val = _parse_non_negative_int(headers["age"][0])
         if age_val is not None and age_val > 0:
-            ttl = max(0.0, ttl - float(age_val))
+            initial_age = age_val
+            if ttl is not None:
+                ttl = max(0.0, ttl - float(age_val))
 
-    etag = headers["etag"][0].strip() if headers.get("etag") else None
-    last_modified = headers["last-modified"][0].strip() if headers.get("last-modified") else None
+    swr = None
+    if "stale-while-revalidate" in cc:
+        swr_val = _parse_non_negative_int(cc["stale-while-revalidate"])
+        if swr_val is not None:
+            swr = float(max(0, swr_val))
+
+    must_revalidate = ("must-revalidate" in cc) or ("proxy-revalidate" in cc)
+
+    etag = _sanitize_header_token(headers["etag"][0]) if headers.get("etag") else None
+    last_modified = _sanitize_header_token(headers["last-modified"][0]) if headers.get("last-modified") else None
     return {
         "ttl": ttl,
-        "etag": etag or None,
-        "last_modified": last_modified or None,
+        "initial_age": initial_age,
+        "etag": etag,
+        "last_modified": last_modified,
+        "swr": swr,
+        "must_revalidate": must_revalidate,
     }
+
+
+def _sanitize_header_token(raw: str | None) -> str | None:
+    """Reject CR/LF/NUL characters in header values to prevent HTTP header injection."""
+    if not raw:
+        return None
+    val = str(raw).strip()
+    if not val or "\r" in val or "\n" in val or "\x00" in val:
+        return None
+    return val
+
+
+def strip_conditional_headers(request_head: bytes) -> bytes:
+    """요청 헤더에서 클라이언트가 보낸 If-None-Match / If-Modified-Since 를 제거합니다 (BG 재검증용)."""
+    if not request_head:
+        return request_head
+    lines = request_head.split(b"\r\n")
+    out = [lines[0]]
+    for line in lines[1:]:
+        name = line.partition(b":")[0].strip().lower()
+        if name in (b"if-none-match", b"if-modified-since"):
+            continue
+        out.append(line)
+    return b"\r\n".join(out)
 
 
 def add_conditional_headers(
@@ -772,10 +821,12 @@ def add_conditional_headers(
         return request_head, False
 
     extra = []
-    if etag:
-        extra.append(f"If-None-Match: {etag}".encode("latin-1"))
-    if last_modified:
-        extra.append(f"If-Modified-Since: {last_modified}".encode("latin-1"))
+    safe_etag = _sanitize_header_token(etag)
+    safe_lm = _sanitize_header_token(last_modified)
+    if safe_etag:
+        extra.append(f"If-None-Match: {safe_etag}".encode("latin-1"))
+    if safe_lm:
+        extra.append(f"If-Modified-Since: {safe_lm}".encode("latin-1"))
     if not extra:
         return request_head, False
 
@@ -890,6 +941,37 @@ def normalize_accept_encoding(request_head: bytes = b"", header_value: str = Non
     return ",".join(sorted(encodings))
 
 
+def _is_complete_chunked_body(body: bytes) -> bool:
+    """chunked 본문이 0-크기 종료 청크 및 선택적 트레일러까지 완전한지 검증합니다."""
+    pos = 0
+    end = len(body)
+    while True:
+        crlf = body.find(b"\r\n", pos)
+        if crlf == -1:
+            return False
+        size_token = body[pos:crlf].split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(size_token, 16)
+        except ValueError:
+            return False
+        if chunk_size < 0:
+            return False
+        pos = crlf + 2
+        if chunk_size == 0:
+            while True:
+                t_crlf = body.find(b"\r\n", pos)
+                if t_crlf == -1:
+                    return False
+                if t_crlf == pos:
+                    return (t_crlf + 2) == end
+                pos = t_crlf + 2
+        if pos + chunk_size + 2 > end:
+            return False
+        if body[pos + chunk_size : pos + chunk_size + 2] != b"\r\n":
+            return False
+        pos += chunk_size + 2
+
+
 def vary_cache_key(base_key: str, request_head: bytes = b"") -> str:
     """기본 URL 캐시 키에 정규화된 Accept-Encoding 변형 키를 결합합니다."""
     if not base_key:
@@ -899,21 +981,39 @@ def vary_cache_key(base_key: str, request_head: bytes = b"") -> str:
 
 
 def check_sensitive_path(path: str) -> CacheDecision:
-    """URL 경로 세그먼트와 쿼리 파라미터에 민감 키워드(로그인·결제·API·토큰)가 있는지 검사합니다."""
+    """URL 경로 세그먼트와 쿼리 파라미터에 민감 키워드(로그인·결제·API·토큰)가 있는지 검사합니다.
+    역슬래시(\\), 다중 퍼센트 인코딩(%256c...), 세미콜론 파라미터(;jsessionid=...), '..' 우회를 모두 정규화합니다.
+    """
     if not path:
         return CacheDecision(True, "ok:path_clean")
 
-    parsed = urlsplit(path)
-    decoded_path = unquote(parsed.path or "").lower()
-    for seg in decoded_path.split("/"):
+    if "://" in path:
+        parsed = urlsplit(path)
+        raw_path, raw_query = parsed.path or "", parsed.query or ""
+    else:
+        no_frag = path.split("#", 1)[0]
+        raw_path, _, raw_query = no_frag.partition("?")
+
+    decoded_path = raw_path.replace("\\", "/")
+    for _ in range(4):
+        nxt = unquote(decoded_path)
+        if nxt == decoded_path:
+            break
+        decoded_path = nxt
+    decoded_path = decoded_path.replace("\\", "/")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded_path):
+        return CacheDecision(False, "deny:sensitive_path:control_char")
+    norm_path = posixpath.normpath(decoded_path).lower()
+    for seg in norm_path.split("/"):
         if not seg:
             continue
-        if seg in SENSITIVE_PATH_SEGMENTS:
-            return CacheDecision(False, f"deny:sensitive_path:{seg}")
+        base_seg = seg.split(";", 1)[0].strip()
+        if base_seg in SENSITIVE_PATH_SEGMENTS:
+            return CacheDecision(False, f"deny:sensitive_path:{base_seg}")
 
-    if parsed.query:
-        for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
-            lk = key.strip().lower()
+    if raw_query:
+        for key, _ in parse_qsl(raw_query, keep_blank_values=True):
+            lk = unquote(key).strip().lower()
             if lk in SENSITIVE_QUERY_KEYS:
                 return CacheDecision(False, f"deny:sensitive_query:{lk}")
 
@@ -1038,6 +1138,100 @@ class HTTPSCachePolicy:
         return self._record(self._lookup_counts, decision)
 
     # ---------- 3) 응답 단계 캐시 저장 허용 판정 ----------
+    def evaluate_response_head(
+        self,
+        method: str,
+        path: str,
+        resp_head: bytes,
+        request_head: bytes = b"",
+        request_headers: dict = None,
+        skip_request_check: bool = False,
+    ) -> CacheDecision:
+        """
+        응답 헤더만으로 캐시 가능 여부를 사전 판정합니다 (스트리밍 릴레이 즉시 분기용).
+        본문 수신 전에 비캐시 응답을 걸러내 TTFB 지연과 불필요한 메모리 버퍼링을 제거합니다.
+        """
+        if not skip_request_check:
+            req_decision = self.evaluate_request(
+                method=method,
+                path=path,
+                request_head=request_head,
+                request_headers=request_headers,
+            )
+            if not req_decision.allowed:
+                return req_decision
+
+        if not resp_head:
+            return CacheDecision(False, "deny:empty_response")
+
+        first_line = resp_head.split(b"\r\n", 1)[0]
+        status_parts = first_line.split(b" ", 2)
+        if len(status_parts) < 2 or not status_parts[0].startswith(b"HTTP/"):
+            return CacheDecision(False, "deny:malformed_status")
+        status_code = status_parts[1].decode("latin-1", errors="ignore")
+        if status_code != "200":
+            return CacheDecision(False, f"deny:status_{status_code}")
+
+        headers = parse_headers(resp_head)
+        if "set-cookie" in headers or "set-cookie2" in headers:
+            return CacheDecision(False, "deny:response_set_cookie")
+        if "www-authenticate" in headers:
+            return CacheDecision(False, "deny:response_www_authenticate")
+        if "content-range" in headers:
+            return CacheDecision(False, "deny:response_content_range")
+
+        cc_values = headers.get("cache-control")
+        cc = parse_cache_control(cc_values)
+        if "no-store" in cc:
+            return CacheDecision(False, "deny:cache_control_no_store")
+        if "private" in cc:
+            return CacheDecision(False, "deny:cache_control_private")
+        if "no-cache" in cc:
+            return CacheDecision(False, "deny:cache_control_no_cache")
+
+        if "s-maxage" in cc:
+            s_maxage = _parse_non_negative_int(cc["s-maxage"])
+            if s_maxage is None or s_maxage <= 0:
+                return CacheDecision(False, "deny:cache_control_s_maxage_zero")
+        elif "max-age" in cc:
+            max_age = _parse_non_negative_int(cc["max-age"])
+            if max_age is None or max_age <= 0:
+                return CacheDecision(False, "deny:cache_control_max_age_zero")
+
+        if not cc_values:
+            if any("no-cache" in v.lower() for v in headers.get("pragma", ())):
+                return CacheDecision(False, "deny:pragma_no_cache")
+
+        _supported_vary = frozenset({"accept-encoding"})
+        for vary_val in headers.get("vary", ()):
+            vary_fields = {f.strip().lower() for f in vary_val.split(",") if f.strip()}
+            if "*" in vary_fields:
+                return CacheDecision(False, "deny:vary_star")
+            if vary_fields & {"cookie", "authorization"}:
+                return CacheDecision(False, "deny:vary_sensitive")
+            if vary_fields - _supported_vary:
+                return CacheDecision(False, "deny:vary_unsupported")
+
+        meta = extract_cache_metadata(resp_head + b"\r\n\r\n")
+        if (
+            meta["ttl"] is not None
+            and meta["ttl"] <= 0.0
+            and not (meta["etag"] or meta["last_modified"] or (meta["swr"] and meta["swr"] > 0.0))
+        ):
+            return CacheDecision(False, "deny:already_expired_no_validator")
+
+        if self.static_only:
+            content_type = headers.get("content-type", ("",))[-1]
+            content_disposition = headers.get("content-disposition", ("",))[-1]
+            return classify_static_resource(
+                path=path,
+                content_type=content_type,
+                content_disposition=content_disposition,
+                allow_html=self.allow_html,
+            )
+
+        return CacheDecision(True, "ok:cacheable")
+
     def evaluate_response(
         self,
         method: str,
@@ -1045,19 +1239,22 @@ class HTTPSCachePolicy:
         response_bytes: bytes,
         request_head: bytes = b"",
         request_headers: dict = None,
+        skip_request_check: bool = False,
+        chunked_verified: bool = False,
     ) -> CacheDecision:
         """
         응답을 LRU 캐시에 저장해도 되는지 종합 판정합니다.
         (요청 안전성 -> HTTP 상태/보안 헤더/Cache-Control/Vary -> 본문 완전성 -> 정적 리소스 판별)
         """
-        req_decision = self.evaluate_request(
-            method=method,
-            path=path,
-            request_head=request_head,
-            request_headers=request_headers,
-        )
-        if not req_decision.allowed:
-            return req_decision
+        if not skip_request_check:
+            req_decision = self.evaluate_request(
+                method=method,
+                path=path,
+                request_head=request_head,
+                request_headers=request_headers,
+            )
+            if not req_decision.allowed:
+                return req_decision
 
         if not response_bytes:
             return CacheDecision(False, "deny:empty_response")
@@ -1111,23 +1308,35 @@ class HTTPSCachePolicy:
             if any("no-cache" in v.lower() for v in headers.get("pragma", ())):
                 return CacheDecision(False, "deny:pragma_no_cache")
 
-        # Vary: * 또는 사용자별 인증 헤더에 의존하는 응답은 공유 캐시에 저장 금지
+        # Vary: * 또는 캐시 키(Accept-Encoding)로 분리하지 않는 헤더에 의존하는 응답은 공유 캐시 저장 금지 (RFC 9111 §4.1)
+        _supported_vary = frozenset({"accept-encoding"})
         for vary_val in headers.get("vary", ()):
             vary_fields = {f.strip().lower() for f in vary_val.split(",") if f.strip()}
             if "*" in vary_fields:
                 return CacheDecision(False, "deny:vary_star")
             if vary_fields & {"cookie", "authorization"}:
                 return CacheDecision(False, "deny:vary_sensitive")
+            if vary_fields - _supported_vary:
+                return CacheDecision(False, "deny:vary_unsupported")
 
-        # 본문 완전성 검사 (역할 C lru_cache.is_cacheable 과 동일 기준)
+        # 본문 완전성 검사 (역할 C lru_cache.is_cacheable 과 동일 기준, 트레일러 포함 지원)
         chunked = any("chunked" in v.lower() for v in headers.get("transfer-encoding", ()))
         if chunked:
-            if not response_bytes.endswith(b"0\r\n\r\n"):
+            if not chunked_verified and not _is_complete_chunked_body(response_bytes[end + 4:]):
                 return CacheDecision(False, "deny:truncated_chunked")
         elif "content-length" in headers:
             cl_raw = headers["content-length"][-1].strip()
             if not cl_raw.isdigit() or body_len != int(cl_raw):
                 return CacheDecision(False, "deny:truncated_body")
+
+        # Age 차감 후 이미 만료(ttl<=0)되었고 검증자(ETag/Last-Modified)나 SWR 창도 없으면 저장 무의미
+        meta = extract_cache_metadata(response_bytes)
+        if (
+            meta["ttl"] is not None
+            and meta["ttl"] <= 0.0
+            and not (meta["etag"] or meta["last_modified"] or (meta["swr"] and meta["swr"] > 0.0))
+        ):
+            return CacheDecision(False, "deny:already_expired_no_validator")
 
         # 정적 리소스 집중 캐싱 판별
         if self.static_only:
@@ -1149,6 +1358,8 @@ class HTTPSCachePolicy:
         response_bytes: bytes,
         request_head: bytes = b"",
         request_headers: dict = None,
+        skip_request_check: bool = False,
+        chunked_verified: bool = False,
     ) -> CacheDecision:
         """응답 단계 판정 및 통계 기록."""
         decision = self.evaluate_response(
@@ -1157,6 +1368,8 @@ class HTTPSCachePolicy:
             response_bytes=response_bytes,
             request_head=request_head,
             request_headers=request_headers,
+            skip_request_check=skip_request_check,
+            chunked_verified=chunked_verified,
         )
         return self._record(self._store_counts, decision)
 

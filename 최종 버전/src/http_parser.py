@@ -26,14 +26,22 @@ def parse_http_request(request_data):
         }
     """
     
-    # 1. 바이트를 파이썬에서 다루기 편한 문자열(String)로 디코딩
+    # 1. 헤더 블록 내 NUL 및 단독 CR/LF 검증 (헤더 스머글링 차단)
+    head_bytes = request_data.split(b"\r\n\r\n", 1)[0]
+    if b"\x00" in head_bytes:
+        raise ValueError("NUL byte in HTTP request header")
+    for raw_ln in head_bytes.split(b"\r\n"):
+        if b"\n" in raw_ln or b"\r" in raw_ln:
+            raise ValueError("Bare CR/LF in HTTP request header")
+
+    # 2. 바이트를 파이썬에서 다루기 편한 문자열(String)로 디코딩
     try:
-        request_text = request_data.decode('utf-8')
+        request_text = head_bytes.decode('utf-8')
     except UnicodeDecodeError:
         # 비표준 문자가 섞여 utf-8 에러가 날 경우를 대비한 방어 코드
-        request_text = request_data.decode('ISO-8859-1')
+        request_text = head_bytes.decode('ISO-8859-1')
 
-    # 2. HTTP 요청문은 줄바꿈(\r\n)으로 구분됨. 가장 중요한 첫 줄(Request-Line)만 추출
+    # 3. HTTP 요청문은 줄바꿈(\r\n)으로 구분됨. 가장 중요한 첫 줄(Request-Line)만 추출
     lines = request_text.split('\r\n')
     first_line = lines[0]
 
@@ -45,22 +53,41 @@ def parse_http_request(request_data):
     method = parts[0]
     url = parts[1]    
 
-    # 3. 도메인(Host) 추출을 위해 'http://' 접두사 제거
+    # 3. 도메인(Host) 추출을 위해 대소문자 무관하게 'http://' 접두사 제거
     temp_url = url
-    if temp_url.startswith("http://"):
-        temp_url = temp_url[7:] 
+    if temp_url.lower().startswith("http://"):
+        temp_url = temp_url[7:]
 
-    # 'example.com:8080/path/to/file' 형태에서 첫 번째 '/'를 기준으로 도메인 부분만 잘라냄
-    host_port_path = temp_url.split('/', 1)
-    host_port = host_port_path[0] 
+    # 'example.com:8080/path' 또는 'example.com?a=1' 에서 첫 '/' 또는 '?' 앞까지만 authority로 분리
+    cuts = [i for i in (temp_url.find("/"), temp_url.find("?")) if i != -1]
+    host_port = temp_url[:min(cuts)] if cuts else temp_url
 
-    # 4. 포트(Port) 번호 솎아내기
-    if ':' in host_port:
-        # 주소에 포트가 명시된 경우 (예: example.com:9000)
-        host, port_str = host_port.split(':', 1)
+    # userinfo(@) 또는 공백·제어문자 포함 authority 즉시 거절 (RFC 9110 §4.2.4)
+    if not host_port or "@" in host_port or any(ord(ch) <= 32 or ord(ch) == 127 for ch in host_port):
+        raise ValueError(f"Invalid authority in request target: {host_port!r}")
+
+    # 4. 포트(Port) 번호 솎아내기 (IPv6 대괄호 리터럴 '[::1]:8080', '[::1]' 지원)
+    if host_port.startswith("["):
+        end_bracket = host_port.find("]")
+        if end_bracket == -1:
+            raise ValueError(f"Unclosed IPv6 bracket: {host_port!r}")
+        host = host_port[1:end_bracket]
+        remainder = host_port[end_bracket + 1:]
+        if remainder:
+            if not remainder.startswith(":"):
+                raise ValueError(f"Invalid IPv6 host/port: {host_port!r}")
+            port_str = remainder[1:]
+            if not (port_str.isascii() and port_str.isdigit()):
+                raise ValueError(f"Invalid port: {port_str!r}")
+            port = int(port_str)
+        else:
+            port = 80
+    elif ":" in host_port:
+        host, port_str = host_port.split(":", 1)
+        if not (port_str.isascii() and port_str.isdigit()):
+            raise ValueError(f"Invalid port: {port_str!r}")
         port = int(port_str)
     else:
-        # 명시되지 않은 일반 웹사이트는 HTTP 기본 통신 포트인 80으로 통일
         host = host_port
         port = 80
 

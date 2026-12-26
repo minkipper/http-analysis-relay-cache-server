@@ -17,6 +17,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import sys
 import threading
@@ -122,9 +123,10 @@ def _fallback_recv_request(
     buf_size: int = 4096,
     max_header_bytes: int = MAX_HEADER_BYTES,
     max_body_bytes: int = MAX_BODY_BYTES,
+    buf: bytearray = None,
 ) -> tuple:
     """proxy.py 미존재 시 동작하는 순수 stdlib TCP HTTP 요청 수신기."""
-    data = bytearray()
+    data = buf if buf is not None else bytearray()
     while True:
         sep = data.find(b"\r\n\r\n")
         if sep == -1:
@@ -148,32 +150,37 @@ def _fallback_recv_request(
             break
 
     head = bytes(data[:sep])
-    body = bytearray(data[sep + 4:])
+    del data[:sep + 4]
+    method = head.split(b"\r\n", 1)[0].split(b" ", 1)[0].strip().upper()
     length = 0
+    has_content_length = False
     for line in head.split(b"\r\n")[1:]:
         name, _, value = line.partition(b":")
         if name.strip().lower() == b"content-length":
             length = int(value.strip())
             if length < 0:
                 raise ValueError("negative Content-Length")
+            has_content_length = True
             if length > max_body_bytes:
                 raise _FallbackRequestTooLargeError(
                     f"HTTP body exceeds {max_body_bytes} bytes",
                     413,
                     "Payload Too Large",
                 )
-    if len(body) > max_body_bytes:
-        raise _FallbackRequestTooLargeError(
-            f"HTTP body exceeds {max_body_bytes} bytes",
-            413,
-            "Payload Too Large",
-        )
-    while len(body) < length:
-        chunk = conn.recv(min(buf_size, length - len(body)))
-        if not chunk:
-            break
-        body.extend(chunk)
-    return head, bytes(body)
+    if has_content_length:
+        while len(data) < length:
+            chunk = conn.recv(min(buf_size, length - len(data)))
+            if not chunk:
+                raise ValueError("incomplete HTTP request body")
+            data.extend(chunk)
+        req_body = bytes(data[:length])
+        del data[:length]
+        return head, req_body
+    if method == b"CONNECT":
+        early = bytes(data)
+        data.clear()
+        return head, early
+    return head, b""
 
 
 def _fallback_send_error(conn: socket.socket, code: int, reason: str) -> None:
@@ -222,11 +229,14 @@ try:
     from socket_core import forward_to_origin
 except ImportError:
     if _HAS_ROLE_A_PROXY:
-        def forward_to_origin(host: str, port: int, request_bytes: bytes):
+        def forward_to_origin(host: str, port: int, request_bytes: bytes, connect_host: str = None):
             """
             역할 A(proxy.py)의 build_upstream_request/TIMEOUT/BUF_SIZE를 재사용하고,
             TCP Handshake RTT 측정 및 캐시 저장용 전체 응답 바이트 수집을 수행하는 릴레이 함수.
             """
+            import proxy as _proxy_mod
+
+            too_large_cls = getattr(_proxy_mod, "RequestTooLargeError", _FallbackRequestTooLargeError)
             req_head, _, req_body = request_bytes.partition(b"\r\n\r\n")
             first_line = req_head.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
             parts = first_line.split(" ", 2)
@@ -235,24 +245,44 @@ except ImportError:
             path, version = _extract_path_and_version(req_head, raw_url)
             upstream_req = _proxy_build_upstream_request(req_head, req_body, method, path, version)
 
+            max_resp_bytes = MAX_HEADER_BYTES + MAX_BODY_BYTES
+            dial_fn = getattr(_proxy_mod, "create_pinned_connection", None)
             t_conn = time.perf_counter()
-            with socket.create_connection((host, port), timeout=PROXY_TIMEOUT) as upstream:
+            conn_cm = (
+                dial_fn(host, port, timeout=PROXY_TIMEOUT, connect_hosts=connect_host)
+                if callable(dial_fn)
+                else socket.create_connection((connect_host or host, port), timeout=PROXY_TIMEOUT)
+            )
+            with conn_cm as upstream:
                 handshake_rtt_ms = (time.perf_counter() - t_conn) * 1000.0
                 upstream.settimeout(PROXY_TIMEOUT)
                 upstream.sendall(upstream_req)
                 chunks = []
+                total_read = 0
                 while True:
                     chunk = upstream.recv(PROXY_BUF_SIZE)
                     if not chunk:
                         break
+                    total_read += len(chunk)
+                    if total_read > max_resp_bytes:
+                        raise too_large_cls(
+                            f"HTTP response exceeds {max_resp_bytes} bytes",
+                            502,
+                            "Bad Gateway",
+                        )
                     chunks.append(chunk)
-            return b"".join(chunks), handshake_rtt_ms
+            raw_resp = b"".join(chunks)
+            if b"\r\n\r\n" in raw_resp:
+                validate_fn = getattr(_proxy_mod, "_validate_header_block", None)
+                if callable(validate_fn):
+                    validate_fn(raw_resp.split(b"\r\n\r\n", 1)[0], is_request=False)
+            return raw_resp, handshake_rtt_ms
 
 
         class UpstreamHttpPool:
             """Thread-safe per-(host, port) pool of reusable plain-HTTP upstream TCP sockets."""
 
-            def __init__(self, max_per_host: int = 8, idle_ttl: float = 30.0, max_uses: int = 100):
+            def __init__(self, max_per_host: int = 16, idle_ttl: float = 60.0, max_uses: int = 200):
                 self.max_per_host = max_per_host
                 self.idle_ttl = idle_ttl
                 self.max_uses = max_uses
@@ -332,13 +362,34 @@ except ImportError:
                     }
 
 
-        def forward_to_origin_pooled(host: str, port: int, request_bytes: bytes, pool: UpstreamHttpPool = None):
-            """Upstream HTTP relay using Keep-Alive connection pooling when proxy.recv_response is available."""
+        _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+
+        def _is_idle_http_socket_stale(sock) -> bool:
+            try:
+                if sock.fileno() == -1:
+                    return True
+                readable, _, _ = select.select([sock], [], [], 0)
+                return bool(readable)
+            except (OSError, ValueError):
+                return True
+
+        def forward_to_origin_pooled(
+            host: str,
+            port: int,
+            request_bytes: bytes,
+            pool: UpstreamHttpPool = None,
+            connect_host: str = None,
+            stream_ctx: dict = None,
+        ):
+            """Upstream HTTP relay using Keep-Alive connection pooling + optional streaming relay."""
             import proxy as _proxy_mod
 
             recv_resp_fn = getattr(_proxy_mod, "recv_response", None)
+            relay_fn = getattr(_proxy_mod, "relay_response_or_buffer", None)
+            too_large_cls = getattr(_proxy_mod, "RequestTooLargeError", None)
+            stream_err_cls = getattr(_proxy_mod, "StreamRelayError", None)
             if pool is None or recv_resp_fn is None:
-                return forward_to_origin(host, port, request_bytes)
+                return forward_to_origin(host, port, request_bytes, connect_host=connect_host)
 
             req_head, _, req_body = request_bytes.partition(b"\r\n\r\n")
             first_line = req_head.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
@@ -346,34 +397,82 @@ except ImportError:
             method = parts[0].strip() if parts and parts[0].strip() else "GET"
             raw_url = parts[1].strip() if len(parts) >= 2 else "/"
             path, version = _extract_path_and_version(req_head, raw_url)
+            can_retry = method.upper() in _IDEMPOTENT_METHODS
             upstream_req = _proxy_build_upstream_request(
                 req_head, req_body, method, path, version, keep_alive=True
             )
 
+            def _read_resp(sock):
+                if stream_ctx is not None and callable(relay_fn):
+                    stream_ctx.pop("framed_complete", None)
+                    stream_ctx.pop("truncated", None)
+                    stream_ctx.pop("streamed_info", None)
+                    return relay_fn(
+                        sock,
+                        stream_ctx["client_sock"],
+                        method=method,
+                        max_buffer_bytes=stream_ctx["max_buffer_bytes"],
+                        decide_buffer_fn=stream_ctx.get("decide_buffer_fn"),
+                        format_head_fn=stream_ctx.get("format_head_fn"),
+                        meta_out=stream_ctx,
+                    )
+                resp_b, reuse_b = recv_resp_fn(sock, method=method)
+                return resp_b, reuse_b, None
+
             pooled_sock, uses = pool.acquire(host, port)
             if pooled_sock is not None:
-                try:
-                    pooled_sock.settimeout(PROXY_TIMEOUT)
-                    pooled_sock.sendall(upstream_req)
-                    resp, can_reuse = recv_resp_fn(pooled_sock, method=method)
-                    if resp:
-                        pool.release(host, port, pooled_sock, can_reuse, uses + 1)
-                        return resp, 0.0
-                except (OSError, ValueError):
-                    pass
-                UpstreamHttpPool._close_quiet(pooled_sock)
-                pool.record_stale_retry()
+                if _is_idle_http_socket_stale(pooled_sock):
+                    UpstreamHttpPool._close_quiet(pooled_sock)
+                    pool.record_stale_retry()
+                else:
+                    try:
+                        pooled_sock.settimeout(PROXY_TIMEOUT)
+                        pooled_sock.sendall(upstream_req)
+                        resp, can_reuse, streamed_info = _read_resp(pooled_sock)
+                        if streamed_info is not None:
+                            stream_ctx["streamed_info"] = streamed_info
+                            pool.release(host, port, pooled_sock, can_reuse, uses + 1)
+                            return None, 0.0
+                        if resp:
+                            pool.release(host, port, pooled_sock, can_reuse, uses + 1)
+                            return resp, 0.0
+                        UpstreamHttpPool._close_quiet(pooled_sock)
+                        pool.record_stale_retry()
+                        if not can_retry:
+                            return b"", 0.0
+                    except Exception as exc:
+                        UpstreamHttpPool._close_quiet(pooled_sock)
+                        pool.record_stale_retry()
+                        if stream_err_cls is not None and isinstance(exc, stream_err_cls):
+                            raise
+                        if too_large_cls is not None and isinstance(exc, too_large_cls):
+                            raise
+                        if not isinstance(exc, (OSError, ValueError)) or not can_retry:
+                            raise
 
+            dial_fn = getattr(_proxy_mod, "create_pinned_connection", None)
             t_conn = time.perf_counter()
-            upstream = socket.create_connection((host, port), timeout=PROXY_TIMEOUT)
+            upstream = (
+                dial_fn(host, port, timeout=PROXY_TIMEOUT, connect_hosts=connect_host)
+                if callable(dial_fn)
+                else socket.create_connection((connect_host or host, port), timeout=PROXY_TIMEOUT)
+            )
+            try:
+                upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
             handshake_rtt_ms = (time.perf_counter() - t_conn) * 1000.0
             upstream.settimeout(PROXY_TIMEOUT)
             try:
                 upstream.sendall(upstream_req)
-                resp, can_reuse = recv_resp_fn(upstream, method=method)
+                resp, can_reuse, streamed_info = _read_resp(upstream)
             except Exception:
                 UpstreamHttpPool._close_quiet(upstream)
                 raise
+            if streamed_info is not None:
+                stream_ctx["streamed_info"] = streamed_info
+                pool.release(host, port, upstream, can_reuse, 1)
+                return None, handshake_rtt_ms
             pool.release(host, port, upstream, bool(resp) and can_reuse, 1)
             return resp, handshake_rtt_ms
     else:
@@ -412,11 +511,10 @@ except ImportError:
         raise NotImplementedError("역할 C 모듈(lru_cache.py -> is_cacheable)이 아직 연결되지 않았습니다.")
 
 
-def _percentile(values: list, pct: float) -> float:
-    """순수 Python 기반 백분위수(p50, p95 등) 계산 헬퍼."""
-    if not values:
+def _percentile_sorted(ordered: list, pct: float) -> float:
+    """이미 정렬된 리스트에서 백분위수(p50, p95 등)를 O(1)로 계산합니다."""
+    if not ordered:
         return 0.0
-    ordered = sorted(values)
     if len(ordered) == 1:
         return float(ordered[0])
     rank = (pct / 100.0) * (len(ordered) - 1)
@@ -424,6 +522,13 @@ def _percentile(values: list, pct: float) -> float:
     hi = min(lo + 1, len(ordered) - 1)
     frac = rank - lo
     return ordered[lo] + (ordered[hi] - ordered[lo]) * frac
+
+
+def _percentile(values: list, pct: float) -> float:
+    """순수 Python 기반 백분위수(p50, p95 등) 계산 헬퍼."""
+    if not values:
+        return 0.0
+    return _percentile_sorted(sorted(values), pct)
 
 
 # =====================================================================
@@ -515,10 +620,20 @@ class ThreadSafeSynchronizer:
         ttl=None,
         etag=None,
         last_modified=None,
+        swr=None,
+        must_revalidate: bool = False,
+        initial_age: int = 0,
     ) -> bool:
         """뮤텍스 Lock으로 보호된 상태에서 LRU 캐시 삽입 및 바이트 기반 퇴출(Eviction)"""
         with self._timed_cache_lock():
-            if ttl is None and etag is None and last_modified is None:
+            if (
+                ttl is None
+                and etag is None
+                and last_modified is None
+                and swr is None
+                and not must_revalidate
+                and not initial_age
+            ):
                 return bool(self.cache_engine.put(cache_key, response_bytes))
             try:
                 return bool(
@@ -528,10 +643,44 @@ class ThreadSafeSynchronizer:
                         ttl=ttl,
                         etag=etag,
                         last_modified=last_modified,
+                        swr=swr,
+                        must_revalidate=must_revalidate,
+                        initial_age=initial_age,
                     )
                 )
             except TypeError:
-                return bool(self.cache_engine.put(cache_key, response_bytes))
+                try:
+                    return bool(
+                        self.cache_engine.put(
+                            cache_key,
+                            response_bytes,
+                            ttl=ttl,
+                            etag=etag,
+                            last_modified=last_modified,
+                            swr=swr,
+                            must_revalidate=must_revalidate,
+                        )
+                    )
+                except TypeError:
+                    try:
+                        return bool(
+                            self.cache_engine.put(
+                                cache_key,
+                                response_bytes,
+                                ttl=ttl,
+                                etag=etag,
+                                last_modified=last_modified,
+                            )
+                        )
+                    except TypeError:
+                        return bool(self.cache_engine.put(cache_key, response_bytes))
+
+    def safe_cache_touch_hit(self, cache_key: str) -> bool:
+        """SWR 등으로 STALE 항목을 제공했을 때 Lock 보호 하에 MRU 위치와 hits 통계를 갱신"""
+        with self._timed_cache_lock():
+            if hasattr(self.cache_engine, "touch_hit"):
+                return bool(self.cache_engine.touch_hit(cache_key))
+            return False
 
     def safe_cache_delete(self, cache_key: str) -> bool:
         """뮤텍스 Lock으로 보호된 상태에서 특정 캐시 키 제거 (STALE 정리용)"""
@@ -689,8 +838,8 @@ class ThreadSafeSynchronizer:
             self._stats["total_requests"] += 1
             self._stats["errors"] += 1
 
-    def get_benchmark_report(self) -> dict:
-        """스레드 안전하게 최종 성능, 백분위수 지연(p50/p95), Lock 경합 및 캐시 적중률 리포트 생성"""
+    def get_benchmark_report(self, include_percentiles: bool = True) -> dict:
+        """스레드 안전하게 성능 리포트 생성 (정렬·통계 연산은 stats_lock 밖에서 수행하여 워커 정지 방지)"""
         # 중첩 Lock(Deadlock 위험)을 원천 차단하기 위해 cache_lock 조회를 stats_lock 밖에서 먼저 수행
         cache_engine_stats, lock_metrics = self._snapshot_cache_and_lock_metrics()
 
@@ -698,44 +847,461 @@ class ThreadSafeSynchronizer:
             total = self._stats["total_requests"]
             hits = self._stats["cache_hits"]
             misses = self._stats["cache_misses"]
+            reval_304 = self._stats["cache_revalidated_304"]
+            uncacheable = self._stats["cache_uncacheable"]
+            rejected_oversize = self._stats["cache_rejected_oversize"]
+            blocked = self._stats["blocked_requests"]
+            errors = self._stats["errors"]
+            active_threads = self._stats["active_threads"]
+            peak_threads = self._stats["peak_threads"]
+            saved_bytes = self._stats["saved_bytes"]
             hit_lats = list(self._stats["hit_latencies_ms"])
             miss_lats = list(self._stats["miss_latencies_ms"])
-            rtts = list(self._stats["handshake_rtts_ms"])
+            rtts = list(self._stats["handshake_rtts_ms"]) if include_percentiles else None
 
-            avg_hit = sum(hit_lats) / len(hit_lats) if hit_lats else 0.0
-            avg_miss = sum(miss_lats) / len(miss_lats) if miss_lats else 0.0
-            avg_rtt = sum(rtts) / len(rtts) if rtts else 0.0
-            speedup = (avg_miss / avg_hit) if avg_hit > 0 and avg_miss > 0 else 0.0
+        avg_hit = sum(hit_lats) / len(hit_lats) if hit_lats else 0.0
+        avg_miss = sum(miss_lats) / len(miss_lats) if miss_lats else 0.0
+        avg_rtt = (sum(rtts) / len(rtts)) if rtts else 0.0
+        speedup = (avg_miss / avg_hit) if avg_hit > 0 and avg_miss > 0 else 0.0
 
-            return {
-                "total_requests": total,
-                "cache_hits": hits,
-                "cache_misses": misses,
-                "cache_revalidated_304": self._stats["cache_revalidated_304"],
-                "cache_uncacheable": self._stats["cache_uncacheable"],
-                "cache_rejected_oversize": self._stats["cache_rejected_oversize"],
-                "hit_ratio_pct": round((hits / (hits + misses)) * 100, 2) if (hits + misses) > 0 else 0.0,
-                "blocked_requests": self._stats["blocked_requests"],
-                "errors": self._stats["errors"],
-                "active_threads": self._stats["active_threads"],
-                "peak_concurrent_threads": self._stats["peak_threads"],
-                "saved_bandwidth_bytes": self._stats["saved_bytes"],
-                "avg_hit_latency_ms": round(avg_hit, 3),
-                "p50_hit_latency_ms": round(_percentile(hit_lats, 50), 3),
-                "p95_hit_latency_ms": round(_percentile(hit_lats, 95), 3),
-                "avg_miss_latency_ms": round(avg_miss, 3),
-                "p50_miss_latency_ms": round(_percentile(miss_lats, 50), 3),
-                "p95_miss_latency_ms": round(_percentile(miss_lats, 95), 3),
-                "avg_tcp_handshake_rtt_ms": round(avg_rtt, 3),
-                "cache_speedup_factor": round(speedup, 2),
-                **lock_metrics,
-                "cache_engine_stats": cache_engine_stats,
-            }
+        if include_percentiles:
+            hit_sorted = sorted(hit_lats)
+            miss_sorted = sorted(miss_lats)
+            p50_hit = round(_percentile_sorted(hit_sorted, 50), 3)
+            p95_hit = round(_percentile_sorted(hit_sorted, 95), 3)
+            p50_miss = round(_percentile_sorted(miss_sorted, 50), 3)
+            p95_miss = round(_percentile_sorted(miss_sorted, 95), 3)
+        else:
+            p50_hit = 0.0
+            p95_hit = 0.0
+            p50_miss = 0.0
+            p95_miss = 0.0
+
+        return {
+            "total_requests": total,
+            "cache_hits": hits,
+            "cache_misses": misses,
+            "cache_revalidated_304": reval_304,
+            "cache_uncacheable": uncacheable,
+            "cache_rejected_oversize": rejected_oversize,
+            "hit_ratio_pct": round((hits / (hits + misses)) * 100, 2) if (hits + misses) > 0 else 0.0,
+            "blocked_requests": blocked,
+            "errors": errors,
+            "active_threads": active_threads,
+            "peak_concurrent_threads": peak_threads,
+            "saved_bandwidth_bytes": saved_bytes,
+            "avg_hit_latency_ms": round(avg_hit, 3),
+            "p50_hit_latency_ms": p50_hit,
+            "p95_hit_latency_ms": p95_hit,
+            "avg_miss_latency_ms": round(avg_miss, 3),
+            "p50_miss_latency_ms": p50_miss,
+            "p95_miss_latency_ms": p95_miss,
+            "avg_tcp_handshake_rtt_ms": round(avg_rtt, 3),
+            "cache_speedup_factor": round(speedup, 2),
+            **lock_metrics,
+            "cache_engine_stats": cache_engine_stats,
+        }
 
 
 # =====================================================================
 # 3. [역할 D 핵심 2] 멀티스레드 프록시 메인 루프 & 전체 모듈 오케스트레이션
 # =====================================================================
+class _WorkerPool:
+    """Reusable bounded daemon worker pool (eliminates per-connection Thread spawn overhead)."""
+
+    def __init__(self, max_workers: int = 64):
+        self.max_workers = max(1, int(max_workers))
+        self._cond = threading.Condition()
+        self._tasks = deque()
+        self._workers = 0
+        self._idle = 0
+        self._closed = False
+
+    def submit(self, fn) -> bool:
+        with self._cond:
+            if self._closed:
+                return False
+            self._tasks.append(fn)
+            # Compare with the queue, not zero: a worker already woken for an earlier task still counts
+            # as idle, and a second task would then wait until some busy worker finishes.
+            if len(self._tasks) > self._idle and self._workers < self.max_workers:
+                self._workers += 1
+                t = threading.Thread(target=self._run, daemon=True, name="proxy-worker")
+                try:
+                    t.start()
+                except Exception:
+                    self._workers -= 1
+                    self._tasks.pop()
+                    return False
+            self._cond.notify()
+            return True
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while not self._tasks and not self._closed:
+                    self._idle += 1
+                    self._cond.wait(timeout=30.0)
+                    self._idle -= 1
+                    if not self._tasks and not self._closed:
+                        # Shrink idle workers gently when traffic subsides
+                        if self._workers > 4:
+                            self._workers -= 1
+                            return
+                if not self._tasks and self._closed:
+                    self._workers -= 1
+                    return
+                task = self._tasks.popleft()
+            try:
+                task()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+
+
+class TunnelMultiplexer:
+    """Single-thread non-blocking multiplexer for blind HTTPS CONNECT tunnels (0 worker slots held)."""
+
+    MAX_PENDING_BYTES = 256 * 1024
+
+    def __init__(self, max_tunnels: int = 200):
+        self.max_tunnels = max(1, min(int(max_tunnels), 240))
+        self._lock = threading.Lock()
+        self._tunnels = {}  # id -> dict
+        self._sock_map = {}  # sock -> (tid, is_client)
+        self._next_id = 1
+        self._stop = threading.Event()
+        self._wake_r, self._wake_w = socket.socketpair()
+        self._wake_r.setblocking(False)
+        self._wake_w.setblocking(False)
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="tunnel-mux")
+        self._thread.start()
+
+    def _wake(self) -> None:
+        try:
+            self._wake_w.send(b"\x01")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _close_quiet(sock) -> None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def register(self, client_sock, upstream_sock, early_c2u: bytes = b"", idle_timeout: float = 10.0) -> bool:
+        if self._stop.is_set():
+            return False
+        with self._lock:
+            if len(self._tunnels) >= self.max_tunnels:
+                return False
+            try:
+                client_sock.setblocking(False)
+                upstream_sock.setblocking(False)
+            except OSError:
+                return False
+            tid = self._next_id
+            self._next_id += 1
+            now = time.monotonic()
+            self._tunnels[tid] = {
+                "client": client_sock,
+                "upstream": upstream_sock,
+                "c2u": bytearray(early_c2u) if early_c2u else bytearray(),
+                "u2c": bytearray(),
+                "last_active": now,
+                "idle_timeout": max(1.0, float(idle_timeout)),
+            }
+            self._sock_map[client_sock] = (tid, True)
+            self._sock_map[upstream_sock] = (tid, False)
+        self._wake()
+        return True
+
+    def _drop_tunnel_locked(self, tid: int, to_close: list) -> None:
+        st = self._tunnels.pop(tid, None)
+        if st is None:
+            return
+        self._sock_map.pop(st["client"], None)
+        self._sock_map.pop(st["upstream"], None)
+        to_close.append(st["client"])
+        to_close.append(st["upstream"])
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            to_close = []
+            now = time.monotonic()
+            with self._lock:
+                rlist = [self._wake_r]
+                wlist = []
+                expired = []
+                for tid, st in self._tunnels.items():
+                    if (now - st["last_active"]) > st["idle_timeout"]:
+                        expired.append(tid)
+                        continue
+                    c, u = st["client"], st["upstream"]
+                    if c.fileno() == -1 or u.fileno() == -1:
+                        expired.append(tid)
+                        continue
+                    if len(st["c2u"]) < self.MAX_PENDING_BYTES:
+                        rlist.append(c)
+                    if len(st["u2c"]) < self.MAX_PENDING_BYTES:
+                        rlist.append(u)
+                    if st["u2c"]:
+                        wlist.append(c)
+                    if st["c2u"]:
+                        wlist.append(u)
+                for tid in expired:
+                    self._drop_tunnel_locked(tid, to_close)
+            for s in to_close:
+                self._close_quiet(s)
+
+            try:
+                readable, writable, _ = select.select(rlist, wlist, [], 0.5)
+            except (OSError, ValueError):
+                # Clean up any closed/bad fds
+                bad_close = []
+                with self._lock:
+                    bad = [
+                        tid
+                        for tid, st in self._tunnels.items()
+                        if st["client"].fileno() == -1 or st["upstream"].fileno() == -1
+                    ]
+                    for tid in bad:
+                        self._drop_tunnel_locked(tid, bad_close)
+                for s in bad_close:
+                    self._close_quiet(s)
+                continue
+
+            if self._wake_r in readable:
+                try:
+                    while self._wake_r.recv(1024):
+                        pass
+                except OSError:
+                    pass
+
+            if not readable and not writable:
+                continue
+
+            now = time.monotonic()
+            close_after = []
+            with self._lock:
+                for sock in readable:
+                    if sock is self._wake_r:
+                        continue
+                    info = self._sock_map.get(sock)
+                    if info is None:
+                        continue
+                    tid, is_client = info
+                    st = self._tunnels.get(tid)
+                    if st is None:
+                        continue
+                    try:
+                        data = sock.recv(PROXY_BUF_SIZE)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        self._drop_tunnel_locked(tid, close_after)
+                        continue
+                    if not data:
+                        self._drop_tunnel_locked(tid, close_after)
+                        continue
+                    st["last_active"] = now
+                    out_buf = st["c2u"] if is_client else st["u2c"]
+                    dst = st["upstream"] if is_client else st["client"]
+                    if not out_buf:
+                        try:
+                            sent = dst.send(data)
+                            if sent < len(data):
+                                out_buf.extend(data[sent:])
+                        except BlockingIOError:
+                            out_buf.extend(data)
+                        except OSError:
+                            self._drop_tunnel_locked(tid, close_after)
+                    else:
+                        out_buf.extend(data)
+
+                for sock in writable:
+                    info = self._sock_map.get(sock)
+                    if info is None:
+                        continue
+                    tid, is_client = info
+                    st = self._tunnels.get(tid)
+                    if st is None:
+                        continue
+                    out_buf = st["u2c"] if is_client else st["c2u"]
+                    if not out_buf:
+                        continue
+                    try:
+                        sent = sock.send(out_buf)
+                        if sent > 0:
+                            del out_buf[:sent]
+                            st["last_active"] = now
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        self._drop_tunnel_locked(tid, close_after)
+
+            for s in close_after:
+                self._close_quiet(s)
+
+    def close_all(self) -> None:
+        self._stop.set()
+        self._wake()
+        with self._lock:
+            socks = []
+            for st in self._tunnels.values():
+                socks.append(st["client"])
+                socks.append(st["upstream"])
+            self._tunnels.clear()
+            self._sock_map.clear()
+        for s in socks:
+            self._close_quiet(s)
+        self._close_quiet(self._wake_r)
+        self._close_quiet(self._wake_w)
+
+
+class IdleSocketMultiplexer:
+    """Parks idle accepted & Keep-Alive (HTTP / HTTPS TLS) sockets in 1 selector thread (0 worker slots held)."""
+
+    def __init__(self, dispatch_fn, send_503_fn, max_sockets: int = 400):
+        self._dispatch_fn = dispatch_fn
+        self._send_503_fn = send_503_fn
+        self.max_sockets = max(16, min(int(max_sockets), 480))
+        self._lock = threading.Lock()
+        self._entries = {}  # sock -> (deadline, callback)
+        self._pending = deque()  # (sock, callback, deadline_503)
+        self._stop = threading.Event()
+        self._wake_r, self._wake_w = socket.socketpair()
+        self._wake_r.setblocking(False)
+        self._wake_w.setblocking(False)
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="idle-mux")
+        self._thread.start()
+
+    def _wake(self) -> None:
+        try:
+            self._wake_w.send(b"\x01")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _close_quiet(sock) -> None:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def park(self, sock, timeout: float, callback) -> bool:
+        if self._stop.is_set() or sock.fileno() == -1:
+            return False
+        evicted = None
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            if len(self._entries) >= self.max_sockets:
+                # Evict the soonest-expiring idle socket to stay safely under FD_SETSIZE
+                oldest_sock = min(self._entries.items(), key=lambda kv: kv[1][0])[0]
+                self._entries.pop(oldest_sock, None)
+                evicted = oldest_sock
+            self._entries[sock] = (deadline, callback)
+        if evicted is not None:
+            self._close_quiet(evicted)
+        self._wake()
+        return True
+
+    def _drain_pending(self) -> None:
+        if not self._pending:
+            return
+        now = time.monotonic()
+        requeue = deque()
+        while self._pending:
+            sock, cb, dl503 = self._pending.popleft()
+            if self._stop.is_set():
+                self._close_quiet(sock)
+                continue
+            if self._dispatch_fn(sock, cb):
+                continue
+            if now >= dl503:
+                self._send_503_fn(sock)
+            else:
+                requeue.append((sock, cb, dl503))
+        self._pending = requeue
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._drain_pending()
+            to_close = []
+            now = time.monotonic()
+            with self._lock:
+                rlist = [self._wake_r]
+                expired = []
+                for sock, (dl, _) in self._entries.items():
+                    if now >= dl or sock.fileno() == -1:
+                        expired.append(sock)
+                    else:
+                        rlist.append(sock)
+                for sock in expired:
+                    self._entries.pop(sock, None)
+                    to_close.append(sock)
+            for s in to_close:
+                self._close_quiet(s)
+
+            wait_sec = 0.02 if self._pending else 0.5
+            try:
+                readable, _, _ = select.select(rlist, [], [], wait_sec)
+            except (OSError, ValueError):
+                bad_close = []
+                with self._lock:
+                    bad = [s for s in self._entries if s.fileno() == -1]
+                    for s in bad:
+                        self._entries.pop(s, None)
+                        bad_close.append(s)
+                for s in bad_close:
+                    self._close_quiet(s)
+                continue
+
+            if self._wake_r in readable:
+                try:
+                    while self._wake_r.recv(1024):
+                        pass
+                except OSError:
+                    pass
+
+            ready_items = []
+            if readable:
+                with self._lock:
+                    for sock in readable:
+                        if sock is self._wake_r:
+                            continue
+                        item = self._entries.pop(sock, None)
+                        if item is not None:
+                            ready_items.append((sock, item[1]))
+
+            now2 = time.monotonic()
+            for sock, cb in ready_items:
+                if not self._dispatch_fn(sock, cb):
+                    self._pending.append((sock, cb, now2 + 0.2))
+            self._drain_pending()
+
+    def close_all(self) -> None:
+        self._stop.set()
+        self._wake()
+        with self._lock:
+            socks = list(self._entries.keys())
+            self._entries.clear()
+        while self._pending:
+            s, _, _ = self._pending.popleft()
+            socks.append(s)
+        for s in socks:
+            self._close_quiet(s)
+        self._close_quiet(self._wake_r)
+        self._close_quiet(self._wake_w)
+
+
 class MultiThreadedProxyServer:
     """
     다중 클라이언트 접속을 스레드로 병렬 처리하며,
@@ -780,8 +1346,8 @@ class MultiThreadedProxyServer:
         if forward_fn is not None:
             self.forward_to_origin = forward_fn
         elif self.upstream_pool is not None:
-            self.forward_to_origin = lambda h, p, req: forward_to_origin_pooled(
-                h, p, req, pool=self.upstream_pool
+            self.forward_to_origin = lambda h, p, req, connect_host=None, stream_ctx=None: forward_to_origin_pooled(
+                h, p, req, pool=self.upstream_pool, connect_host=connect_host, stream_ctx=stream_ctx
             )
         else:
             self.forward_to_origin = forward_to_origin
@@ -800,6 +1366,10 @@ class MultiThreadedProxyServer:
             max_threads=max_threads,
         )
 
+        self._max_threads = max_threads
+        self._worker_pool = None
+        self._idle_mux = None
+        self._tunnel_mux = None
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
         self._startup_error = None
@@ -964,6 +1534,12 @@ class MultiThreadedProxyServer:
 
             # 2) [역할 D Lock + 역할 C] 정규화된 키로 LRU 캐시 조회 (TTL Freshness + STALE 재검증 + Vary 분리)
             use_cache = (not self.disable_cache) and (method == "GET")
+            if use_cache and _cache_policy is not None:
+                plain_req_policy = _cache_policy.HTTPSCachePolicy(
+                    static_only=False, block_request_cookie=True
+                )
+                if not plain_req_policy.evaluate_request(method=method, path=path, request_head=head).allowed:
+                    use_cache = False
             base_cache_key = self._resolve_cache_key(url_key) if use_cache else None
             cache_key = (
                 _cache_policy.vary_cache_key(base_cache_key, head)
@@ -997,6 +1573,14 @@ class MultiThreadedProxyServer:
             # 3) [역할 A] Cache Miss 또는 STALE 재검증 시 외부 웹 서버로 TCP 소켓 중계
             try:
                 result = self.forward_to_origin(host, port, forward_request_bytes)
+            except ValueError as exc:
+                self.sync.record_error()
+                self.send_error(
+                    client_socket,
+                    getattr(exc, "status_code", 502),
+                    getattr(exc, "reason", "Bad Gateway"),
+                )
+                return
             except socket.timeout:
                 self.sync.record_error()
                 self.send_error(client_socket, 504, "Gateway Timeout")
@@ -1011,24 +1595,38 @@ class MultiThreadedProxyServer:
             else:
                 response_bytes, handshake_rtt_ms = result, 0.0
 
-            # 3-B) STALE 조건부 재검증 -> 304 Not Modified 수신 시 기존 본문 + 최신 헤더 병합 반환
+            if not response_bytes or b"\r\n\r\n" not in response_bytes:
+                self.sync.record_error()
+                self.send_error(client_socket, 502, "Bad Gateway")
+                return
+
+            # 3-B) STALE 조건부 재검증 -> 304 Not Modified 수신 시 병합 응답을 재검증 후 캐시 갱신
             if (
-                revalidation_injected
-                and stale_bytes is not None
-                and response_bytes
+                stale_bytes is not None
                 and _cache_policy is not None
                 and _cache_policy.parse_status_code(response_bytes) == 304
             ):
                 merged_bytes = _cache_policy.merge_304_response(stale_bytes, response_bytes)
-                new_meta = _cache_policy.extract_cache_metadata(merged_bytes)
-                self.sync.safe_cache_put(
-                    cache_key,
-                    merged_bytes,
-                    ttl=new_meta["ttl"],
-                    etag=new_meta["etag"],
-                    last_modified=new_meta["last_modified"],
-                )
-                client_socket.sendall(merged_bytes)
+                merged_ok = self.is_cacheable(method, merged_bytes) and _cache_policy.HTTPSCachePolicy(
+                    static_only=False, block_request_cookie=True
+                ).evaluate_response(
+                    method=method, path=path, response_bytes=merged_bytes, request_head=head
+                ).allowed
+                if merged_ok:
+                    new_meta = _cache_policy.extract_cache_metadata(merged_bytes)
+                    self.sync.safe_cache_put(
+                        cache_key,
+                        merged_bytes,
+                        ttl=new_meta["ttl"],
+                        etag=new_meta["etag"],
+                        last_modified=new_meta["last_modified"],
+                        swr=new_meta.get("swr"),
+                        must_revalidate=new_meta.get("must_revalidate", False),
+                        initial_age=new_meta.get("initial_age", 0),
+                    )
+                else:
+                    self.sync.safe_cache_delete(cache_key)
+                client_socket.sendall(merged_bytes if revalidation_injected else response_bytes)
                 elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                 self.sync.record_revalidated_304(elapsed_ms, len(stale_bytes), handshake_rtt_ms)
                 self._log(
@@ -1040,11 +1638,18 @@ class MultiThreadedProxyServer:
             # 4) [역할 D Lock + 역할 C] 캐시 정책(is_cacheable) 검증 후 LRU 캐시에 안전하게 저장
             cache_status = "BYPASS"
             if cache_key is not None and response_bytes:
-                if self.is_cacheable(method, response_bytes):
+                policy_ok = self.is_cacheable(method, response_bytes)
+                if policy_ok and _cache_policy is not None:
+                    policy_ok = _cache_policy.HTTPSCachePolicy(
+                        static_only=False, block_request_cookie=True
+                    ).evaluate_response(
+                        method=method, path=path, response_bytes=response_bytes, request_head=head
+                    ).allowed
+                if policy_ok:
                     put_meta = (
                         _cache_policy.extract_cache_metadata(response_bytes)
                         if _cache_policy is not None
-                        else {"ttl": None, "etag": None, "last_modified": None}
+                        else {"ttl": None, "etag": None, "last_modified": None, "initial_age": 0}
                     )
                     stored = self.sync.safe_cache_put(
                         cache_key,
@@ -1052,6 +1657,9 @@ class MultiThreadedProxyServer:
                         ttl=put_meta["ttl"],
                         etag=put_meta["etag"],
                         last_modified=put_meta["last_modified"],
+                        swr=put_meta.get("swr"),
+                        must_revalidate=put_meta.get("must_revalidate", False),
+                        initial_age=put_meta.get("initial_age", 0),
                     )
                     if stored:
                         cache_status = "CACHED"
@@ -1106,6 +1714,15 @@ class MultiThreadedProxyServer:
             self._ready_event.set()
             raise
 
+        if not self.single_threaded:
+            self._worker_pool = _WorkerPool(max_workers=self._max_threads)
+            self._tunnel_mux = TunnelMultiplexer(max_tunnels=200)
+            self._idle_mux = IdleSocketMultiplexer(
+                dispatch_fn=self._try_dispatch_ready_socket,
+                send_503_fn=self._reject_saturated_socket,
+                max_sockets=400,
+            )
+
         self._ready_event.set()
 
         try:
@@ -1117,21 +1734,37 @@ class MultiThreadedProxyServer:
                 except OSError:
                     break
 
-                self.sync.thread_limiter.acquire()
+                if self._stop_event.is_set():
+                    try:
+                        client_sock.close()
+                    except Exception:
+                        pass
+                    break
+
                 if self.single_threaded:
                     # 단일 스레드 비교 벤치마크용 순차 실행
+                    acquired = self.sync.thread_limiter.acquire(timeout=0.2)
+                    if not acquired:
+                        self._reject_saturated_socket(client_sock)
+                        continue
                     self.client_worker_thread(client_sock, client_addr)
+                    continue
+
+                cb = lambda s, _addr=client_addr: self.client_worker_thread(s, _addr)
+                # 이미 데이터가 도착한 소켓은 즉시 워커로 디스패치하고, 유휴 소켓은 IdleSocketMultiplexer 에 파킹
+                already_readable = False
+                try:
+                    already_readable = bool(select.select([client_sock], [], [], 0)[0])
+                except (OSError, ValueError):
+                    already_readable = True
+
+                if already_readable:
+                    if not self._try_dispatch_ready_socket(client_sock, cb):
+                        # 활성 워커가 모두 바쁜 경우 IdleSocketMultiplexer 의 대기열로 넘겨 0.2초 유예
+                        if not self._idle_mux.park(client_sock, timeout=0.2, callback=cb):
+                            self._reject_saturated_socket(client_sock)
                 else:
-                    # 다중 접속 처리를 위한 워커 스레드 생성
-                    worker = threading.Thread(
-                        target=self.client_worker_thread,
-                        args=(client_sock, client_addr),
-                        daemon=True,
-                    )
-                    try:
-                        worker.start()
-                    except Exception:
-                        self.sync.thread_limiter.release()
+                    if not self._idle_mux.park(client_sock, timeout=float(PROXY_TIMEOUT), callback=cb):
                         try:
                             client_sock.close()
                         except Exception:
@@ -1143,16 +1776,85 @@ class MultiThreadedProxyServer:
                 except Exception:
                     pass
 
+    def _reject_saturated_socket(self, client_sock: socket.socket) -> None:
+        """활성 워커가 모두 포화된 경우에만 503 Service Unavailable 응답 후 소켓을 닫습니다."""
+        self.sync.record_error()
+        try:
+            client_sock.settimeout(1.0)
+            body_503 = b"503 Service Unavailable: Proxy thread pool saturated\n"
+            client_sock.sendall(
+                (
+                    f"HTTP/1.1 503 Service Unavailable\r\n"
+                    f"Content-Type: text/plain; charset=utf-8\r\n"
+                    f"Content-Length: {len(body_503)}\r\n"
+                    f"Retry-After: 1\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("latin-1")
+                + body_503
+            )
+            try:
+                client_sock.shutdown(socket.SHUT_WR)
+                if select.select([client_sock], [], [], 0)[0]:
+                    client_sock.settimeout(0.05)
+                    client_sock.recv(4096)
+            except OSError:
+                pass
+        except OSError:
+            pass
+        finally:
+            try:
+                client_sock.close()
+            except Exception:
+                pass
+
+    def _try_dispatch_ready_socket(self, sock: socket.socket, callback) -> bool:
+        """비블로킹으로 워커 슬롯을 확보해 재사용 워커 풀에 작업을 제출합니다."""
+        if self._stop_event.is_set():
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return True
+        if not self.sync.thread_limiter.acquire(blocking=False):
+            return False
+        pool = self._worker_pool
+        if pool is not None:
+            if pool.submit(lambda: callback(sock)):
+                return True
+            self.sync.thread_limiter.release()
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return True
+        worker = threading.Thread(target=callback, args=(sock,), daemon=True)
+        try:
+            worker.start()
+            return True
+        except Exception:
+            self.sync.thread_limiter.release()
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return True
+
     def stop(self, join_timeout: float = 2.0) -> None:
-        """서버 종료 및 진행 중인 워커 스레드·업스트림 연결 풀 정리 대기"""
+        """서버 종료 및 진행 중인 워커 스레드·멀티플렉서·업스트림 연결 풀 정리 대기"""
         self._stop_event.set()
         if self.server_socket:
             try:
                 self.server_socket.close()
             except Exception:
                 pass
+        if getattr(self, "_idle_mux", None) is not None:
+            self._idle_mux.close_all()
+        if getattr(self, "_tunnel_mux", None) is not None:
+            self._tunnel_mux.close_all()
         if join_timeout > 0:
             self.sync.wait_for_idle(timeout=join_timeout)
+        if getattr(self, "_worker_pool", None) is not None:
+            self._worker_pool.close()
         if getattr(self, "upstream_pool", None) is not None:
             self.upstream_pool.close_all()
         if getattr(self, "mitm_session", None) is not None and hasattr(self.mitm_session, "close"):
@@ -1281,13 +1983,16 @@ class BenchmarkRunner:
 # 5. [역할 D 핵심 4] Upstage Solar Function-Calling 진단 & 튜닝 에이전트
 # =====================================================================
 def _post_solar_chat(api_key: str, base_url: str, model: str, messages: list, tools: list = None) -> dict:
-    """Upstage Solar Chat Completions API 공통 POST 호출 헬퍼."""
+    """Upstage Solar Chat Completions API 공통 POST 호출 헬퍼 (HTTPS 강제)."""
+    clean_base = (base_url or "").strip().rstrip("/")
+    if not clean_base.lower().startswith("https://"):
+        raise ValueError("UPSTAGE_BASE_URL must use https:// to protect API credentials in transit")
     body = {"model": model, "messages": messages, "temperature": 0.2}
     if tools is not None:
         body["tools"] = tools
     payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
-        f"{base_url.rstrip('/')}/chat/completions",
+        f"{clean_base}/chat/completions",
         data=payload,
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -1581,7 +2286,7 @@ class CacheTuningAgent(SolarProxyAgent):
             # 정책상 저장할 수 없는 응답은 캐시 설정으로 개선할 수 없으므로 제외
             "misses": report["cache_misses"] - report["cache_uncacheable"],
             "evictions": engine["evictions"],
-            "rejected_oversize": engine["rejected"],
+            "rejected_oversize": report["cache_rejected_oversize"],
             "errors": report["errors"],
         }
 

@@ -65,9 +65,29 @@ def _openssl(*args):
         raise RuntimeError(f"openssl {args[0]} failed: {result.stderr.strip()}")
 
 
+def _restrict_key_permissions(path):
+    """Restrict private key file permissions to the current user (POSIX chmod + Windows NTFS ACL)."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    if os.name == "nt":
+        user = os.environ.get("USERNAME")
+        domain = os.environ.get("USERDOMAIN")
+        principal = f"{domain}\\{user}" if (domain and user) else user
+        if principal:
+            try:
+                subprocess.run(
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:(R,W)"],
+                    capture_output=True,
+                )
+            except OSError:
+                pass
+
+
 def _new_private_key(path):
     _openssl("genrsa", "-out", str(path), "2048")
-    os.chmod(path, 0o600)  # only the owner may read private keys
+    _restrict_key_permissions(path)
 
 
 def _config_file(tmp, san="DNS:unused"):
@@ -105,6 +125,11 @@ def normalize_host(host):
     return host
 
 
+def _safe_cert_filename(host):
+    """Sanitize IPv6 colons so host certificate filenames are valid on Windows and POSIX."""
+    return host.replace(":", "_")
+
+
 def get_cert_for(host):
     """Return (cert_path, key_path) for this domain, issuing a certificate signed by our CA on first use."""
     host = normalize_host(host)
@@ -112,7 +137,7 @@ def get_cert_for(host):
         if host in _issued:
             return _issued[host]
         ensure_ca()
-        cert = HOST_DIR / f"{host}.crt"
+        cert = HOST_DIR / f"{_safe_cert_filename(host)}.crt"
         # shortcut: a cert on disk is reused without checking expiry (397 days), re-run after deleting certs/hosts if needed
         if not cert.exists():
             _issue(host, cert)
@@ -123,7 +148,11 @@ def get_cert_for(host):
 def _issue(host, cert):
     if not LEAF_KEY.exists():
         _new_private_key(LEAF_KEY)
-    is_ip = not _HOSTNAME.match(host)
+    try:
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        is_ip = False
     san = f"IP:{host}" if is_ip else f"DNS:{host}"  # browsers only trust the name in subjectAltName, not the CN
     with tempfile.TemporaryDirectory() as tmp:
         config = _config_file(tmp, san)

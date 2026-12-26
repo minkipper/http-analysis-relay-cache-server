@@ -17,10 +17,14 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import hashlib
+import hmac
 import inspect
+import ipaddress
 import json
 import os
 import re
+import secrets
+import select
 import shutil
 import socket
 import ssl
@@ -48,8 +52,180 @@ import role_d_concurrency
 import tls_session
 
 DEFAULT_START_URL = "http://www.arngren.net/"
+DEFAULT_ALLOWED_CONNECT_PORTS = frozenset({443})
 _WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
 _BASE_PROXY_CLS = role_d_concurrency.MultiThreadedProxyServer
+
+
+_EXTRA_RESTRICTED_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/8"),       # RFC 1122 "This host on this network"
+    ipaddress.ip_network("100.64.0.0/10"),   # RFC 6598 CGNAT / Shared Address Space
+    ipaddress.ip_network("198.18.0.0/15"),   # RFC 2544 Benchmarking / private test
+    ipaddress.ip_network("100::/64"),        # RFC 6666 IPv6 discard-only
+    ipaddress.ip_network("64:ff9b::/96"),    # RFC 6052 NAT64 well-known IPv4-embedded prefix
+    ipaddress.ip_network("64:ff9b:1::/48"),  # RFC 8215 Local-Use IPv4/IPv6 translation
+    ipaddress.ip_network("2002::/16"),       # RFC 3056 6to4 IPv4-embedded prefix
+    ipaddress.ip_network("2001::/32"),       # RFC 4380 Teredo IPv4-embedded prefix
+)
+
+
+def _is_restricted_ip(ip_str: str) -> bool:
+    """Return True for loopback, private, CGNAT, NAT64/6to4/Teredo, link-local, multicast, reserved, or unspecified IPs."""
+    raw = ip_str.strip("[]")
+    if "%" in raw:
+        # IPv6 zone identifier (e.g. fe80::1%eth0) is always link-local / host-local
+        return True
+    try:
+        ip = ipaddress.ip_address(raw)
+    except ValueError:
+        try:
+            ip = ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(raw)))
+        except (OSError, ValueError):
+            return False
+    candidates = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        if ip.sixtofour is not None:
+            candidates.append(ip.sixtofour)
+        if ip.teredo is not None:
+            candidates.extend(ip.teredo)
+    for cand in candidates:
+        if (
+            cand.is_private
+            or cand.is_loopback
+            or cand.is_link_local
+            or cand.is_multicast
+            or cand.is_reserved
+            or cand.is_unspecified
+        ):
+            return True
+        for net in _EXTRA_RESTRICTED_NETWORKS:
+            if cand.version == net.version and cand in net:
+                return True
+    return False
+
+
+def _ips_contain_private_or_loopback(host: str, resolved_ips: tuple[str, ...]) -> bool:
+    """Check host/pre-resolved IPs for private/loopback targets WITHOUT performing a second DNS lookup."""
+    h = (host or "").strip().lower().rstrip(".").strip("[]")
+    if not h or h == "localhost" or h.endswith(".localhost") or _is_restricted_ip(h):
+        return True
+    return any(_is_restricted_ip(addr) for addr in resolved_ips)
+
+
+def _is_private_or_loopback_target(host: str, port: int) -> bool:
+    """Detect SSRF targets pointing to localhost, loopback, private LAN, CGNAT, or link-local metadata IPs."""
+    h = (host or "").strip().lower().rstrip(".").strip("[]")
+    if not h:
+        return True
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    if _is_restricted_ip(h):
+        return True
+    try:
+        ipaddress.ip_address(h)
+        return False
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(h, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        if _is_restricted_ip(addr):
+            return True
+    return False
+
+
+_ORIG_GETADDRINFO = socket.getaddrinfo
+_DNS_CACHE_TTL_SEC = 30.0
+_DNS_CACHE_MAX_ENTRIES = 1024
+_DNS_CACHE_LOCK = threading.Lock()
+_DNS_CACHE: dict[tuple[str, int], tuple[tuple[str, ...], float]] = {}
+
+
+def _resolve_safe_connect_ip(host: str, port: int, allow_private: bool) -> tuple[str, ...]:
+    """Resolve DNS with a short TTL cache, validate every IP against SSRF rules, and return pinned IPs.
+
+    Never returns None on DNS failure (raises socket.gaierror) so callers cannot fall back
+    to an unvalidated second DNS lookup (prevents DNS-failure SSRF bypass / DNS rebinding).
+    """
+    h = (host or "").strip().lower().rstrip(".").strip("[]")
+    if not h:
+        raise PermissionError("empty host")
+    if not allow_private:
+        if h == "localhost" or h.endswith(".localhost") or _is_restricted_ip(h):
+            raise PermissionError(f"restricted SSRF target: {host}")
+    try:
+        ip_obj = ipaddress.ip_address(h)
+        return (str(ip_obj),)
+    except ValueError:
+        pass
+
+    cache_key = (h, int(port))
+    use_cache = socket.getaddrinfo is _ORIG_GETADDRINFO
+    now = time.monotonic()
+    if use_cache:
+        with _DNS_CACHE_LOCK:
+            entry = _DNS_CACHE.get(cache_key)
+            if entry is not None:
+                cached_ips, exp = entry
+                if now < exp:
+                    if not allow_private and any(_is_restricted_ip(a) for a in cached_ips):
+                        raise PermissionError(f"DNS resolved to restricted IP: {host}")
+                    return cached_ips
+                _DNS_CACHE.pop(cache_key, None)
+
+    infos = socket.getaddrinfo(h, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise socket.gaierror(f"DNS resolution returned no addresses for {host}")
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        addr = info[4][0]
+        if not allow_private and _is_restricted_ip(addr):
+            raise PermissionError(f"DNS resolved to restricted IP: {host} -> {addr}")
+        if addr not in seen:
+            seen.add(addr)
+            ordered.append(addr)
+    if not ordered:
+        raise socket.gaierror(f"DNS resolution returned no usable addresses for {host}")
+    result = tuple(ordered)
+    if use_cache:
+        with _DNS_CACHE_LOCK:
+            if len(_DNS_CACHE) >= _DNS_CACHE_MAX_ENTRIES:
+                # Evict expired entries first, then oldest quarter
+                expired_keys = [k for k, (_, e) in _DNS_CACHE.items() if now >= e]
+                for k in expired_keys:
+                    _DNS_CACHE.pop(k, None)
+                if len(_DNS_CACHE) >= _DNS_CACHE_MAX_ENTRIES:
+                    for k in list(_DNS_CACHE.keys())[: _DNS_CACHE_MAX_ENTRIES // 4]:
+                        _DNS_CACHE.pop(k, None)
+            _DNS_CACHE[cache_key] = (result, now + _DNS_CACHE_TTL_SEC)
+    return result
+
+
+def _parse_connect_ports(spec: str | None):
+    """Parse --connect-ports spec ('443', '443,8443', or 'all' -> None)."""
+    if spec is None:
+        return DEFAULT_ALLOWED_CONNECT_PORTS
+    cleaned = str(spec).strip().lower()
+    if not cleaned:
+        return DEFAULT_ALLOWED_CONNECT_PORTS
+    if cleaned in ("all", "*", "any"):
+        return None
+    ports = set()
+    for token in cleaned.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        p = int(token)
+        if not 1 <= p <= 65535:
+            raise ValueError(f"Invalid CONNECT port: {p}")
+        ports.add(p)
+    return frozenset(ports) if ports else DEFAULT_ALLOWED_CONNECT_PORTS
 
 
 def _to_wsl_arg(arg: str) -> str:
@@ -331,6 +507,10 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
                     "https_cache_hits": 0,
                     "https_cache_misses": 0,
                     "https_revalidated_304": 0,
+                    "https_swr_hits": 0,
+                    "https_bg_revalidations": 0,
+                    "coalesced_requests": 0,
+                    "coalesced_saved_bytes": 0,
                     "https_policy_skipped": 0,
                 }
             )
@@ -349,6 +529,33 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
             self._stats["total_requests"] += 1
             self._stats["cache_hits"] += 1
             self._stats["https_cache_hits"] += 1
+            self._stats["saved_bytes"] += byte_len
+            self._stats["hit_latencies_ms"].append(round(latency_ms, 3))
+
+    def record_https_swr_hit(self, latency_ms: float, byte_len: int) -> None:
+        with self.stats_lock:
+            self._stats["total_requests"] += 1
+            self._stats["cache_hits"] += 1
+            self._stats["https_cache_hits"] += 1
+            self._stats["https_swr_hits"] += 1
+            self._stats["saved_bytes"] += byte_len
+            self._stats["hit_latencies_ms"].append(round(latency_ms, 3))
+
+    def record_https_bg_revalidation(self, status_code: int | None = None) -> None:
+        with self.stats_lock:
+            self._stats["https_bg_revalidations"] += 1
+            if status_code == 304:
+                self._stats["cache_revalidated_304"] = self._stats.get("cache_revalidated_304", 0) + 1
+                self._stats["https_revalidated_304"] += 1
+
+    def record_coalesced_hit(self, latency_ms: float, byte_len: int, is_https: bool = True) -> None:
+        with self.stats_lock:
+            self._stats["total_requests"] += 1
+            self._stats["cache_hits"] += 1
+            if is_https:
+                self._stats["https_cache_hits"] += 1
+            self._stats["coalesced_requests"] += 1
+            self._stats["coalesced_saved_bytes"] += byte_len
             self._stats["saved_bytes"] += byte_len
             self._stats["hit_latencies_ms"].append(round(latency_ms, 3))
 
@@ -384,8 +591,8 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
             self._stats["hit_latencies_ms"].append(round(latency_ms, 3))
             self._stats["handshake_rtts_ms"].append(round(handshake_rtt_ms, 3))
 
-    def get_benchmark_report(self) -> dict:
-        report = super().get_benchmark_report()
+    def get_benchmark_report(self, include_percentiles: bool = True) -> dict:
+        report = super().get_benchmark_report(include_percentiles=include_percentiles)
         with self.stats_lock:
             report["max_threads"] = self.max_threads
             report["https_tunnel_sessions"] = self._stats["https_tunnel_sessions"]
@@ -393,6 +600,10 @@ class UnifiedSynchronizer(role_d_concurrency.ThreadSafeSynchronizer):
             report["https_cache_hits"] = self._stats["https_cache_hits"]
             report["https_cache_misses"] = self._stats["https_cache_misses"]
             report["https_revalidated_304"] = self._stats["https_revalidated_304"]
+            report["https_swr_hits"] = self._stats["https_swr_hits"]
+            report["https_bg_revalidations"] = self._stats["https_bg_revalidations"]
+            report["coalesced_requests"] = self._stats["coalesced_requests"]
+            report["coalesced_saved_bytes"] = self._stats["coalesced_saved_bytes"]
             report["https_policy_skipped"] = self._stats["https_policy_skipped"]
         if self.policy_obj is not None:
             report["cache_policy_stats"] = self.policy_obj.stats()
@@ -426,10 +637,58 @@ def _strip_browser_cache_headers(raw: bytes) -> bytes:
     return b"\r\n".join(kept) + rest
 
 
+class _InFlightCall:
+    """Shared state for a single in-flight origin request (Singleflight / Request Coalescing)."""
+
+    __slots__ = ("event", "response", "cacheable", "error")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.response: bytes | None = None
+        self.cacheable: bool = False
+        self.error: BaseException | None = None
+
+
+class RequestCoalescer:
+    """Deduplicates simultaneous MISS requests for the exact same cache key (prevents Thundering Herd)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight: dict[str, _InFlightCall] = {}
+
+    def acquire(self, key: str) -> tuple[_InFlightCall, bool]:
+        with self._lock:
+            existing = self._inflight.get(key)
+            if existing is not None:
+                return existing, False
+            call = _InFlightCall()
+            self._inflight[key] = call
+            return call, True
+
+    def complete(
+        self,
+        key: str,
+        call: _InFlightCall,
+        response: bytes | None = None,
+        cacheable: bool = False,
+        error: BaseException | None = None,
+    ) -> None:
+        call.response = response
+        call.cacheable = bool(cacheable)
+        call.error = error
+        with self._lock:
+            if self._inflight.get(key) is call:
+                del self._inflight[key]
+        call.event.set()
+
+
 class PolicyTlsSession(tls_session.MitmSession):
     """
     Subclasses Role 2's MitmSession to pass full request context (method, path, head)
-    into Role 3's HTTPSCachePolicy (can_lookup / can_store) without editing tls_session.py.
+    into Role 3's HTTPSCachePolicy (can_lookup / can_store) and adds:
+      - RFC 5861 stale-while-revalidate (SWR) asynchronous background revalidation
+      - Request Coalescing (Singleflight) for concurrent MISS bursts
+      - Target certificate pre-warming & upstream TLS session resumption
     """
 
     def __init__(
@@ -440,10 +699,24 @@ class PolicyTlsSession(tls_session.MitmSession):
         verbose: bool = True,
         enable_upstream_pool: bool = True,
         prevent_browser_cache: bool = False,
+        enable_swr: bool = True,
+        default_swr_sec: float = 60.0,
+        swr_reval_cooldown_sec: float = 5.0,
+        enable_coalescing: bool = True,
     ):
         self.policy = policy
         self.dashboard = None
         self.prevent_browser_cache = bool(prevent_browser_cache)
+        self.enable_swr = bool(enable_swr)
+        self.default_swr_sec = max(0.0, float(default_swr_sec))
+        self.swr_reval_cooldown_sec = max(0.0, float(swr_reval_cooldown_sec))
+        self.enable_coalescing = bool(enable_coalescing)
+        self._coalescer = RequestCoalescer()
+        self._bg_lock = threading.Lock()
+        self._bg_inflight: set[str] = set()
+        self._bg_last_reval: dict[str, float] = {}
+        self._bg_sem = threading.BoundedSemaphore(8)
+        self._thread_local = threading.local()
         super().__init__(
             targets=policy.is_target_domain,
             cert_for=cert_for,
@@ -461,10 +734,142 @@ class PolicyTlsSession(tls_session.MitmSession):
             return
         print(message, flush=True)
 
-    def handle(self, client_sock, host, port, server, early_data: bytes = b"") -> None:
+    def handle(self, client_sock, host, port, server, early_data: bytes = b"", connect_host: str | None = None) -> bool:
         if hasattr(server.sync, "record_https_tls_session"):
             server.sync.record_https_tls_session()
-        super().handle(client_sock, host, port, server, early_data=early_data)
+        prev_ip = getattr(self._thread_local, "connect_host", None)
+        self._thread_local.connect_host = connect_host
+        try:
+            return bool(
+                super().handle(
+                    client_sock, host, port, server, early_data=early_data, connect_host=connect_host
+                )
+            )
+        finally:
+            self._thread_local.connect_host = prev_ip
+
+    def _can_serve_swr(self, entry_meta: dict | None) -> bool:
+        if not self.enable_swr or not entry_meta:
+            return False
+        if entry_meta.get("must_revalidate"):
+            return False
+        swr_window = entry_meta.get("swr")
+        if swr_window is None:
+            swr_window = self.default_swr_sec
+        if swr_window <= 0.0:
+            return False
+        stale_for = float(entry_meta.get("stale_for", 0.0) or 0.0)
+        return stale_for <= swr_window
+
+    def _schedule_bg_revalidation(
+        self,
+        server,
+        cache_key: str,
+        url: str,
+        host: str,
+        port: int,
+        head: bytes,
+        body: bytes,
+        method: str,
+        path: str,
+        version: str,
+        stale_cached: bytes,
+        meta: dict,
+    ) -> None:
+        now = time.monotonic()
+        with self._bg_lock:
+            if cache_key in self._bg_inflight:
+                return
+            # Not 0.0: the monotonic clock can start near zero, which would look like a recent refresh.
+            last_t = self._bg_last_reval.get(cache_key, float("-inf"))
+            if self.swr_reval_cooldown_sec > 0.0 and (now - last_t) < self.swr_reval_cooldown_sec:
+                return
+            self._bg_inflight.add(cache_key)
+
+        if not self._bg_sem.acquire(blocking=False):
+            with self._bg_lock:
+                self._bg_inflight.discard(cache_key)
+            return
+
+        clean_head = cache_policy.strip_conditional_headers(head)
+        cond_head, _ = cache_policy.add_conditional_headers(
+            clean_head,
+            etag=meta.get("etag"),
+            last_modified=meta.get("last_modified"),
+        )
+        pinned_ip = getattr(self._thread_local, "connect_host", None)
+
+        def _worker() -> None:
+            try:
+                response, _ = self._forward(
+                    host, port, cond_head, body, method, path, version, connect_host=pinned_ip
+                )
+                if not response or b"\r\n\r\n" not in response:
+                    return
+                code = cache_policy.parse_status_code(response)
+                if code == 304:
+                    merged = cache_policy.merge_304_response(stale_cached, response)
+                    store_decision = self.policy.can_store(
+                        method=method,
+                        path=path,
+                        response_bytes=merged,
+                        request_head=clean_head,
+                    )
+                    if store_decision.allowed:
+                        new_meta = cache_policy.extract_cache_metadata(merged)
+                        server.sync.safe_cache_put(
+                            cache_key,
+                            merged,
+                            ttl=new_meta["ttl"],
+                            etag=new_meta["etag"],
+                            last_modified=new_meta["last_modified"],
+                            swr=new_meta.get("swr"),
+                            must_revalidate=new_meta.get("must_revalidate", False),
+                            initial_age=new_meta.get("initial_age", 0),
+                        )
+                        if hasattr(server.sync, "record_https_bg_revalidation"):
+                            server.sync.record_https_bg_revalidation(304)
+                        self._log(f"[HTTPS BG-304] {method} {url} (async refreshed)")
+                    else:
+                        server.sync.safe_cache_delete(cache_key)
+                        self._log(f"[HTTPS BG-304] {method} {url} (evicted: {store_decision.reason})")
+                elif code == 200:
+                    store_decision = self.policy.can_store(
+                        method=method,
+                        path=path,
+                        response_bytes=response,
+                        request_head=clean_head,
+                    )
+                    if store_decision.allowed:
+                        put_meta = cache_policy.extract_cache_metadata(response)
+                        server.sync.safe_cache_put(
+                            cache_key,
+                            response,
+                            ttl=put_meta["ttl"],
+                            etag=put_meta["etag"],
+                            last_modified=put_meta["last_modified"],
+                            swr=put_meta.get("swr"),
+                            must_revalidate=put_meta.get("must_revalidate", False),
+                            initial_age=put_meta.get("initial_age", 0),
+                        )
+                    else:
+                        server.sync.safe_cache_delete(cache_key)
+                    if hasattr(server.sync, "record_https_bg_revalidation"):
+                        server.sync.record_https_bg_revalidation(200)
+                elif code in (401, 403, 404, 410):
+                    server.sync.safe_cache_delete(cache_key)
+                    if hasattr(server.sync, "record_https_bg_revalidation"):
+                        server.sync.record_https_bg_revalidation(code)
+                    self._log(f"[HTTPS BG-{code}] {method} {url} (evicted stale entry)")
+            except Exception:
+                pass
+            finally:
+                with self._bg_lock:
+                    self._bg_last_reval[cache_key] = time.monotonic()
+                    self._bg_inflight.discard(cache_key)
+                self._bg_sem.release()
+
+        threading.Thread(target=_worker, daemon=True, name="swr-reval").start()
 
     def _serve_one(self, tls, host, port, server, head: bytes, body: bytes) -> bool:
         t_start = time.perf_counter()
@@ -474,17 +879,27 @@ class PolicyTlsSession(tls_session.MitmSession):
             server.send_error(tls, 400, "Bad Request")
             return False
 
-        path = tls_session._origin_path(target)
+        path = tls_session._origin_path(target, expected_host=host, expected_port=port)
         if path is None:
+            server.send_error(tls, 400, "Bad Request")
+            return False
+
+        # [B1/B6] Host 헤더 일치 검증 및 블랙리스트 이중 검사 (Host 불일치 캐시 포이즈닝 차단)
+        host_ok, hdr_host = tls_session.validate_host_header(head, host, port, version=version)
+        if hdr_host and hasattr(server, "get_blacklist"):
+            if cache_policy.is_blacklisted_host(hdr_host, server.get_blacklist()):
+                server.sync.record_blocked()
+                server.send_error(tls, 403, "Forbidden")
+                return False
+        if not host_ok:
+            server.sync.record_error()
             server.send_error(tls, 400, "Bad Request")
             return False
 
         url = tls_session.https_key(host, port, path)
         cache_key = cache_policy.vary_cache_key(url, head)
-        client_keep_alive = (
-            version.strip() == "HTTP/1.1"
-            and tls_session._header_value(head, b"connection") != b"close"
-        )
+        conn_hdr = tls_session._header_value(head, b"connection") or b""
+        client_keep_alive = version.strip() == "HTTP/1.1" and b"close" not in conn_hdr
         cache_enabled = not server.disable_cache
         lookup_decision = (
             self.policy.can_lookup(method=method, path=path, request_head=head)
@@ -499,11 +914,17 @@ class PolicyTlsSession(tls_session.MitmSession):
         if cache_enabled and lookup_decision.allowed:
             cache_state, cached, entry_meta = server.sync.safe_cache_get_entry(cache_key)
             if cache_state == "FRESH" and cached is not None:
-                aged = cache_policy.inject_age_header(cached, (entry_meta or {}).get("age", 0))
-                out, keep = tls_session.for_client(aged, method, client_keep_alive)
-                if self.prevent_browser_cache:
-                    out = _strip_browser_cache_headers(out)
-                tls.sendall(out)
+                meta = entry_meta or {}
+                keep = tls_session.sendall_formatted(
+                    tls,
+                    cached,
+                    method,
+                    client_keep_alive,
+                    head_end=meta.get("head_end"),
+                    age_seconds=meta.get("age", 0),
+                    strip_browser_cache=self.prevent_browser_cache,
+                    trusted_framed=True,
+                )
                 elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                 if hasattr(server.sync, "record_https_hit"):
                     server.sync.record_https_hit(elapsed_ms, len(cached))
@@ -512,96 +933,284 @@ class PolicyTlsSession(tls_session.MitmSession):
                 self._log(f"[HTTPS HIT ] {method} {url} ({elapsed_ms:.2f} ms)")
                 return keep
             if cache_state == "STALE" and cached is not None:
-                stale_cached = cached
                 meta = entry_meta or {}
+                if self._can_serve_swr(meta):
+                    if hasattr(server.sync, "safe_cache_touch_hit"):
+                        server.sync.safe_cache_touch_hit(cache_key)
+                    keep = tls_session.sendall_formatted(
+                        tls,
+                        cached,
+                        method,
+                        client_keep_alive,
+                        head_end=meta.get("head_end"),
+                        age_seconds=meta.get("age", 0),
+                        strip_browser_cache=self.prevent_browser_cache,
+                        trusted_framed=True,
+                    )
+                    elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                    if hasattr(server.sync, "record_https_swr_hit"):
+                        server.sync.record_https_swr_hit(elapsed_ms, len(cached))
+                    elif hasattr(server.sync, "record_https_hit"):
+                        server.sync.record_https_hit(elapsed_ms, len(cached))
+                    else:
+                        server.sync.record_hit(elapsed_ms, len(cached))
+                    self._log(f"[HTTPS SWR ] {method} {url} ({elapsed_ms:.2f} ms | async-reval)")
+                    self._schedule_bg_revalidation(
+                        server, cache_key, url, host, port, head, body, method, path, version, cached, meta
+                    )
+                    return keep
+                stale_cached = cached
                 forward_head, revalidation_injected = cache_policy.add_conditional_headers(
                     head,
                     etag=meta.get("etag"),
                     last_modified=meta.get("last_modified"),
                 )
 
-        try:
-            response, rtt_ms = self._forward(host, port, forward_head, body, method, path, version)
-        except ssl.SSLCertVerificationError as exc:
-            server.sync.record_error()
-            self._log(f"[HTTPS] {host}: upstream certificate check failed ({exc.verify_message}) -> 502")
-            server.send_error(tls, 502, "Bad Gateway")
-            return False
-        except socket.timeout:
-            server.sync.record_error()
-            server.send_error(tls, 504, "Gateway Timeout")
-            return False
-        except OSError as exc:
-            server.sync.record_error()
-            self._log(f"[HTTPS] {host}: upstream connection error ({exc!r}) -> 502")
-            server.send_error(tls, 502, "Bad Gateway")
-            return False
-
-        if not response:
-            server.sync.record_error()
-            server.send_error(tls, 502, "Bad Gateway")
-            return False
-
-        # STALE 조건부 재검증 -> 304 Not Modified 수신 시 기존 본문 + 최신 헤더 병합 반환
+        # Request Coalescing (Singleflight): deduplicate concurrent MISSes for the same cacheable GET key
+        coalesce_call = None
+        is_coalesce_leader = False
         if (
-            revalidation_injected
-            and stale_cached is not None
-            and cache_policy.parse_status_code(response) == 304
+            self.enable_coalescing
+            and cache_enabled
+            and lookup_decision.allowed
+            and stale_cached is None
         ):
-            merged = cache_policy.merge_304_response(stale_cached, response)
-            new_meta = cache_policy.extract_cache_metadata(merged)
-            server.sync.safe_cache_put(
-                cache_key,
-                merged,
-                ttl=new_meta["ttl"],
-                etag=new_meta["etag"],
-                last_modified=new_meta["last_modified"],
-            )
-            out, keep = tls_session.for_client(merged, method, client_keep_alive)
-            if self.prevent_browser_cache:
-                out = _strip_browser_cache_headers(out)
-            tls.sendall(out)
-            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-            if hasattr(server.sync, "record_https_revalidated_304"):
-                server.sync.record_https_revalidated_304(elapsed_ms, len(stale_cached), rtt_ms)
-            else:
-                server.sync.record_hit(elapsed_ms, len(stale_cached))
-            self._log(f"[HTTPS 304 ] {method} {url} ({elapsed_ms:.2f} ms | revalidated)")
-            return keep
+            coalesce_call, is_coalesce_leader = self._coalescer.acquire(cache_key)
+            if not is_coalesce_leader:
+                coalesce_call.event.wait(timeout=float(proxy.TIMEOUT))
+                if coalesce_call.cacheable and coalesce_call.response:
+                    shared_resp = coalesce_call.response
+                    keep = tls_session.sendall_formatted(
+                        tls,
+                        shared_resp,
+                        method,
+                        client_keep_alive,
+                        strip_browser_cache=self.prevent_browser_cache,
+                        trusted_framed=True,
+                    )
+                    elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                    if hasattr(server.sync, "record_coalesced_hit"):
+                        server.sync.record_coalesced_hit(elapsed_ms, len(shared_resp), is_https=True)
+                    elif hasattr(server.sync, "record_https_hit"):
+                        server.sync.record_https_hit(elapsed_ms, len(shared_resp))
+                    self._log(f"[HTTPS COAL] {method} {url} ({elapsed_ms:.2f} ms | singleflight)")
+                    return keep
+                coalesce_call = None  # Leader failed or response was private/uncacheable -> fetch independently
 
-        policy_skipped = False
-        reason_tag = lookup_decision.reason
-        if cache_enabled:
-            if lookup_decision.allowed:
-                store_decision = self.policy.can_store(
+        pinned_ip = getattr(self._thread_local, "connect_host", None)
+        leader_response = None
+        leader_cacheable = False
+        leader_error = None
+        max_item_cap = getattr(server.sync.cache_engine, "max_item_bytes", proxy.MAX_BODY_BYTES) or proxy.MAX_BODY_BYTES
+
+        def _https_decide_buffer(resp_head, code, content_length, is_chunked):
+            if not cache_enabled or not lookup_decision.allowed:
+                return False, lookup_decision.reason
+            head_dec = self.policy.evaluate_response_head(
+                method=method,
+                path=path,
+                resp_head=resp_head,
+                request_head=head,
+                skip_request_check=True,
+            )
+            if not head_dec.allowed:
+                self.policy._record(self.policy._store_counts, head_dec)
+                return False, head_dec.reason
+            if content_length is not None and content_length > max_item_cap:
+                return False, "oversize"
+            return True, None
+
+        def _https_format_head(resp_head, known_len):
+            return tls_session.format_response_head(
+                resp_head,
+                body_len=known_len,
+                method=method,
+                keep_alive=client_keep_alive,
+                strip_browser_cache=self.prevent_browser_cache,
+                trusted_framed=True,
+            )
+
+        stream_ctx = {
+            "client_sock": tls,
+            "max_buffer_bytes": max_item_cap,
+            "decide_buffer_fn": _https_decide_buffer,
+            "format_head_fn": _https_format_head,
+        }
+        try:
+            try:
+                response, rtt_ms = self._forward(
+                    host,
+                    port,
+                    forward_head,
+                    body,
+                    method,
+                    path,
+                    version,
+                    connect_host=pinned_ip,
+                    stream_ctx=stream_ctx,
+                )
+            except proxy.StreamRelayError as exc:
+                leader_error = exc
+                server.sync.record_error()
+                return False
+            except proxy.RequestTooLargeError as exc:
+                leader_error = exc
+                server.sync.record_error()
+                self._log(f"[HTTPS] {host}: upstream response too large ({exc}) -> {exc.status_code}")
+                server.send_error(tls, exc.status_code, exc.reason)
+                return False
+            except ssl.SSLCertVerificationError as exc:
+                leader_error = exc
+                server.sync.record_error()
+                self._log(f"[HTTPS] {host}: upstream certificate check failed ({exc.verify_message}) -> 502")
+                server.send_error(tls, 502, "Bad Gateway")
+                return False
+            except socket.timeout as exc:
+                leader_error = exc
+                server.sync.record_error()
+                server.send_error(tls, 504, "Gateway Timeout")
+                return False
+            except ValueError as exc:
+                leader_error = exc
+                server.sync.record_error()
+                self._log(f"[HTTPS] {host}: invalid upstream response ({exc}) -> 502")
+                server.send_error(tls, 502, "Bad Gateway")
+                return False
+            except OSError as exc:
+                leader_error = exc
+                server.sync.record_error()
+                self._log(f"[HTTPS] {host}: upstream connection error ({exc!r}) -> 502")
+                server.send_error(tls, 502, "Bad Gateway")
+                return False
+
+            streamed_info = stream_ctx.get("streamed_info")
+            if streamed_info is not None:
+                if stale_cached is not None:
+                    server.sync.safe_cache_delete(cache_key)
+                skip_r = streamed_info.get("skip_reason") or "uncacheable"
+                policy_skipped = False
+                if cache_enabled:
+                    if skip_r == "oversize":
+                        server.sync.record_cache_rejected()
+                        reason_tag = "deny:oversize:streamed"
+                    else:
+                        policy_skipped = True
+                        reason_tag = f"{skip_r}:streamed"
+                else:
+                    reason_tag = "streamed"
+                elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                if hasattr(server.sync, "record_https_miss"):
+                    server.sync.record_https_miss(elapsed_ms, rtt_ms, policy_skipped=policy_skipped)
+                else:
+                    if policy_skipped:
+                        server.sync.record_cache_uncacheable()
+                    server.sync.record_miss(elapsed_ms, rtt_ms)
+                self._log(f"[HTTPS STRM] {method} {url} ({elapsed_ms:.2f} ms | {reason_tag})")
+                return bool(streamed_info.get("client_keep_alive", False))
+
+            if not response or b"\r\n\r\n" not in response:
+                server.sync.record_error()
+                server.send_error(tls, 502, "Bad Gateway")
+                return False
+
+            # STALE 조건부 재검증 -> 304 Not Modified 수신 시 병합 응답을 can_store()로 재검증 후 캐시 갱신
+            if (
+                stale_cached is not None
+                and cache_policy.parse_status_code(response) == 304
+            ):
+                merged = cache_policy.merge_304_response(stale_cached, response)
+                merged_decision = self.policy.can_store(
                     method=method,
                     path=path,
-                    response_bytes=response,
+                    response_bytes=merged,
                     request_head=head,
                 )
-                reason_tag = store_decision.reason
-                if store_decision.allowed:
-                    put_meta = cache_policy.extract_cache_metadata(response)
-                    if not server.sync.safe_cache_put(
+                if merged_decision.allowed:
+                    new_meta = cache_policy.extract_cache_metadata(merged)
+                    server.sync.safe_cache_put(
                         cache_key,
-                        response,
-                        ttl=put_meta["ttl"],
-                        etag=put_meta["etag"],
-                        last_modified=put_meta["last_modified"],
-                    ):
-                        server.sync.record_cache_rejected()
-                        reason_tag = "deny:oversize"
+                        merged,
+                        ttl=new_meta["ttl"],
+                        etag=new_meta["etag"],
+                        last_modified=new_meta["last_modified"],
+                        swr=new_meta.get("swr"),
+                        must_revalidate=new_meta.get("must_revalidate", False),
+                        initial_age=new_meta.get("initial_age", 0),
+                    )
                 else:
-                    if stale_cached is not None:
-                        server.sync.safe_cache_delete(cache_key)
-                    policy_skipped = True
-            else:
-                policy_skipped = True
+                    server.sync.safe_cache_delete(cache_key)
+                reply_bytes = merged if revalidation_injected else response
+                keep = tls_session.sendall_formatted(
+                    tls,
+                    reply_bytes,
+                    method,
+                    client_keep_alive,
+                    strip_browser_cache=self.prevent_browser_cache,
+                    trusted_framed=True,
+                )
+                elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                if hasattr(server.sync, "record_https_revalidated_304"):
+                    server.sync.record_https_revalidated_304(elapsed_ms, len(stale_cached), rtt_ms)
+                else:
+                    server.sync.record_hit(elapsed_ms, len(stale_cached))
+                self._log(f"[HTTPS 304 ] {method} {url} ({elapsed_ms:.2f} ms | revalidated)")
+                return keep
 
-        out, keep = tls_session.for_client(response, method, client_keep_alive)
-        if self.prevent_browser_cache:
-            out = _strip_browser_cache_headers(out)
-        tls.sendall(out)
+            framed_ok = bool(stream_ctx.get("framed_complete", False))
+            resp_truncated = bool(stream_ctx.get("truncated", False))
+            policy_skipped = False
+            reason_tag = lookup_decision.reason
+            if cache_enabled:
+                if lookup_decision.allowed:
+                    store_decision = self.policy.can_store(
+                        method=method,
+                        path=path,
+                        response_bytes=response,
+                        request_head=head,
+                        skip_request_check=True,
+                        chunked_verified=framed_ok,
+                    )
+                    reason_tag = store_decision.reason
+                    if store_decision.allowed:
+                        leader_response = response
+                        leader_cacheable = True
+                        put_meta = cache_policy.extract_cache_metadata(response)
+                        if not server.sync.safe_cache_put(
+                            cache_key,
+                            response,
+                            ttl=put_meta["ttl"],
+                            etag=put_meta["etag"],
+                            last_modified=put_meta["last_modified"],
+                            swr=put_meta.get("swr"),
+                            must_revalidate=put_meta.get("must_revalidate", False),
+                            initial_age=put_meta.get("initial_age", 0),
+                        ):
+                            server.sync.record_cache_rejected()
+                            reason_tag = "deny:oversize"
+                    else:
+                        if stale_cached is not None:
+                            server.sync.safe_cache_delete(cache_key)
+                        policy_skipped = True
+                else:
+                    policy_skipped = True
+        finally:
+            if is_coalesce_leader and coalesce_call is not None:
+                self._coalescer.complete(
+                    cache_key,
+                    coalesce_call,
+                    response=leader_response,
+                    cacheable=leader_cacheable,
+                    error=leader_error,
+                )
+
+        keep = tls_session.sendall_formatted(
+            tls,
+            response,
+            method,
+            (False if resp_truncated else client_keep_alive),
+            strip_browser_cache=self.prevent_browser_cache,
+            trusted_framed=framed_ok,
+        )
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
         if hasattr(server.sync, "record_https_miss"):
             server.sync.record_https_miss(elapsed_ms, rtt_ms, policy_skipped=policy_skipped)
@@ -642,8 +1251,24 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
         blacklist=None,
         enable_upstream_pool: bool = True,
         prevent_browser_cache: bool = False,
+        enable_coalescing: bool = True,
+        allowed_connect_ports=DEFAULT_ALLOWED_CONNECT_PORTS,
+        allow_private_targets: bool = False,
     ):
         self.prevent_browser_cache = bool(prevent_browser_cache)
+        self.enable_coalescing = bool(enable_coalescing)
+        self.allowed_connect_ports = (
+            frozenset(int(p) for p in allowed_connect_ports)
+            if allowed_connect_ports is not None
+            else None
+        )
+        self.allow_private_targets = bool(allow_private_targets)
+        self.control_port: int | None = None
+        self._http_coalescer = RequestCoalescer()
+        self._plain_http_policy = cache_policy.HTTPSCachePolicy(
+            static_only=False,
+            block_request_cookie=True,
+        )
         init_params = inspect.signature(_BASE_PROXY_CLS.__init__).parameters
         base_kwargs = {
             "host": host,
@@ -743,177 +1368,616 @@ class UnifiedHttpsProxyServer(role_d_concurrency.MultiThreadedProxyServer):
             return None
         return self.key_from_url(url_key)
 
-    def client_worker_thread(self, client_socket: socket.socket, client_addr) -> None:
-        t_start = time.perf_counter()
+    def client_worker_thread(
+        self,
+        client_socket: socket.socket,
+        client_addr,
+        req_buf: bytearray | None = None,
+        remaining_reqs: int | None = None,
+    ) -> None:
         self.sync.on_thread_start()
+        transferred = False
         try:
             client_socket.settimeout(float(role_d_concurrency.PROXY_TIMEOUT))
-
             try:
-                head, body = self.recv_request(client_socket)
-            except ValueError as exc:
-                self.sync.record_error()
-                self.send_error(
-                    client_socket,
-                    getattr(exc, "status_code", 400),
-                    getattr(exc, "reason", "Bad Request"),
-                )
-                return
+                client_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
-                return
+                pass
 
-            if not head:
-                return
-
-            request_bytes = head + b"\r\n\r\n" + body
-
-            try:
-                raw_parsed = self.parse_http_request(request_bytes)
-                info = self._normalize_parsed_request(raw_parsed, head)
-            except ValueError:
-                self.sync.record_error()
-                self.send_error(client_socket, 400, "Bad Request")
-                return
-
-            if not info or not info["host"] or not info["url_key"]:
-                self.sync.record_error()
-                self.send_error(client_socket, 400, "Bad Request")
-                return
-
-            method = info["method"]
-            host = info["host"]
-            port = info["port"]
-            url_key = info["url_key"]
-            with self._blacklist_lock:
-                blacklist_snapshot = set(self.blacklist)
-            is_blocked = bool(info["is_blocked"]) or cache_policy.is_blacklisted_host(
-                host, blacklist_snapshot
+            if req_buf is None:
+                req_buf = bytearray()
+            max_reqs = (
+                tls_session.MAX_REQUESTS_PER_CONN
+                if remaining_reqs is None
+                else max(1, int(remaining_reqs))
             )
 
-            # Optional self-loop guard if proxy.is_self_target is available
-            is_self_fn = getattr(proxy, "is_self_target", None)
-            if callable(is_self_fn) and is_self_fn(host, port, self.host, self.bound_port):
-                self.sync.record_error()
-                self.send_error(client_socket, 508, "Loop Detected")
-                return
-
-            if is_blocked:
-                self.sync.record_blocked()
-                blocked_body = b"<html><body><h1>403 Forbidden: Blocked by Proxy Filter</h1></body></html>"
-                blocked_resp = (
-                    f"HTTP/1.1 403 Forbidden\r\n"
-                    f"Content-Type: text/html; charset=utf-8\r\n"
-                    f"Content-Length: {len(blocked_body)}\r\n"
-                    f"Connection: close\r\n\r\n"
-                ).encode("latin-1") + blocked_body
-                client_socket.sendall(blocked_resp)
-                self._log("[BLOCKED]", f"{url_key} -> 403 Forbidden")
-                return
-
-            if method == "CONNECT":
-                if self.mitm_session is not None and self.mitm_session.wants(host):
-                    self._log("[HTTPS TARGET]", f"{host}:{port}")
-                    self.mitm_session.handle(client_socket, host, port, self, early_data=body)
-                    return
-
-                if self.tunnel is None:
-                    self.send_error(client_socket, 501, "Not Implemented")
-                    return
-                sent = False
+            def _park_or_continue(rem_next: int) -> bool:
+                nonlocal transferred
+                if rem_next <= 0 or self.single_threaded:
+                    return False
+                if req_buf:
+                    return True
                 try:
-                    with socket.create_connection(
-                        (host, port),
+                    if select.select([client_socket], [], [], 0)[0]:
+                        return True
+                except (OSError, ValueError):
+                    return False
+                idle_mux = getattr(self, "_idle_mux", None)
+                if idle_mux is not None:
+                    if idle_mux.park(
+                        client_socket,
                         timeout=float(role_d_concurrency.PROXY_TIMEOUT),
-                    ) as upstream:
+                        callback=lambda s, _rb=req_buf, _rn=rem_next: self.client_worker_thread(
+                            s, client_addr, req_buf=_rb, remaining_reqs=_rn
+                        ),
+                    ):
+                        transferred = True
+                        return False
+                    return False
+                return True
+
+            for req_idx in range(max_reqs):
+                rem_next = max_reqs - req_idx - 1
+                t_start = time.perf_counter()
+                try:
+                    try:
+                        head, body = self.recv_request(client_socket, buf=req_buf)
+                    except TypeError:
+                        head, body = self.recv_request(client_socket)
+                except ValueError as exc:
+                    self.sync.record_error()
+                    self.send_error(
+                        client_socket,
+                        getattr(exc, "status_code", 400),
+                        getattr(exc, "reason", "Bad Request"),
+                    )
+                    return
+                except OSError:
+                    return
+
+                if not head:
+                    return
+
+                request_bytes = head + b"\r\n\r\n" + body
+
+                try:
+                    raw_parsed = self.parse_http_request(request_bytes)
+                    info = self._normalize_parsed_request(raw_parsed, head)
+                except ValueError:
+                    self.sync.record_error()
+                    self.send_error(client_socket, 400, "Bad Request")
+                    return
+
+                if not info or not info["host"] or not info["url_key"]:
+                    self.sync.record_error()
+                    self.send_error(client_socket, 400, "Bad Request")
+                    return
+
+                method = info["method"]
+                host = info["host"]
+                port = info["port"]
+                url_key = info["url_key"]
+                version = info.get("version", "HTTP/1.1")
+                with self._blacklist_lock:
+                    blacklist_snapshot = set(self.blacklist)
+                is_blocked = bool(info["is_blocked"]) or cache_policy.is_blacklisted_host(
+                    host, blacklist_snapshot
+                )
+
+                # [B1/B6] Host 헤더 일치 검증 및 Host 헤더 블랙리스트 이중 검사
+                host_ok, hdr_host = tls_session.validate_host_header(head, host, port, version=version)
+                if hdr_host and cache_policy.is_blacklisted_host(hdr_host, blacklist_snapshot):
+                    is_blocked = True
+
+                # Optional self-loop guard if proxy.is_self_target is available
+                is_self_fn = getattr(proxy, "is_self_target", None)
+                if callable(is_self_fn) and is_self_fn(host, port, self.host, self.bound_port):
+                    self.sync.record_error()
+                    self.send_error(client_socket, 508, "Loop Detected")
+                    return
+
+                if is_blocked:
+                    self.sync.record_blocked()
+                    blocked_body = b"<html><body><h1>403 Forbidden: Blocked by Proxy Filter</h1></body></html>"
+                    blocked_resp = (
+                        f"HTTP/1.1 403 Forbidden\r\n"
+                        f"Content-Type: text/html; charset=utf-8\r\n"
+                        f"Content-Length: {len(blocked_body)}\r\n"
+                        f"Connection: close\r\n\r\n"
+                    ).encode("latin-1") + blocked_body
+                    client_socket.sendall(blocked_resp)
+                    self._log("[BLOCKED]", f"{url_key} -> 403 Forbidden")
+                    return
+
+                if not host_ok:
+                    self.sync.record_error()
+                    self.send_error(client_socket, 400, "Bad Request")
+                    return
+
+                # [A3] 단일 DNS 해석 + SSRF 검증(사설/루프백/CGNAT/NAT64/6to4/Teredo) + IP 고정
+                # 1) 리터럴 루프백/사설/특수 IP 또는 .localhost 인 경우 DNS 호출 전에 즉시 분류
+                norm_h = (host or "").strip().lower().rstrip(".").strip("[]")
+                literal_private = (
+                    not norm_h
+                    or norm_h == "localhost"
+                    or norm_h.endswith(".localhost")
+                    or _is_restricted_ip(norm_h)
+                )
+                if literal_private:
+                    if self.bound_port is not None and port == self.bound_port:
+                        self.sync.record_error()
+                        self.send_error(client_socket, 508, "Loop Detected")
+                        self._log("[LOOP BLOCK]", f"Self-loop target blocked: {host}:{port}")
+                        return
+                    if self.control_port is not None and port == self.control_port:
+                        self.sync.record_blocked()
+                        self.send_error(client_socket, 403, "Forbidden")
+                        self._log("[SSRF BLOCK]", f"ControlServer target blocked: {host}:{port}")
+                        return
+                    if not self.allow_private_targets:
+                        self.sync.record_blocked()
+                        self.send_error(client_socket, 403, "Forbidden")
+                        self._log("[SSRF BLOCK]", f"Private/CGNAT/loopback target blocked: {host}:{port}")
+                        return
+
+                # 2) 단일 DNS 해석(실패 시 None 우회 없이 즉시 502) 후 동일 IP 튜플로 Self-loop/Control/SSRF 일괄 검증
+                try:
+                    pinned_connect_ip = _resolve_safe_connect_ip(
+                        host, port, allow_private=True
+                    )
+                except PermissionError:
+                    self.sync.record_blocked()
+                    self.send_error(client_socket, 403, "Forbidden")
+                    return
+                except OSError as exc:
+                    self.sync.record_error()
+                    self.send_error(client_socket, 502, "Bad Gateway")
+                    self._log("[DNS FAIL]", f"Upstream DNS resolution failed: {host}:{port} ({exc})")
+                    return
+
+                resolved_private = _ips_contain_private_or_loopback(host, pinned_connect_ip)
+                if (
+                    self.bound_port is not None
+                    and port == self.bound_port
+                    and resolved_private
+                ):
+                    self.sync.record_error()
+                    self.send_error(client_socket, 508, "Loop Detected")
+                    self._log("[LOOP BLOCK]", f"Self-loop target blocked: {host}:{port}")
+                    return
+
+                if (
+                    self.control_port is not None
+                    and port == self.control_port
+                    and resolved_private
+                ):
+                    self.sync.record_blocked()
+                    self.send_error(client_socket, 403, "Forbidden")
+                    self._log("[SSRF BLOCK]", f"ControlServer target blocked: {host}:{port}")
+                    return
+
+                if not self.allow_private_targets and resolved_private:
+                    self.sync.record_blocked()
+                    self.send_error(client_socket, 403, "Forbidden")
+                    self._log("[SSRF BLOCK]", f"Private/CGNAT/loopback target blocked: {host}:{port}")
+                    return
+
+                if method == "CONNECT":
+                    if self.allowed_connect_ports is not None and port not in self.allowed_connect_ports:
+                        self.sync.record_blocked()
+                        self.send_error(client_socket, 403, "Forbidden")
+                        self._log("[PORT BLOCK]", f"CONNECT port denied: {host}:{port}")
+                        return
+                    if self.mitm_session is not None and self.mitm_session.wants(host):
+                        self._log("[HTTPS TARGET]", f"{host}:{port}")
+                        try:
+                            if self.mitm_session.handle(
+                                client_socket,
+                                host,
+                                port,
+                                self,
+                                early_data=body,
+                                connect_host=pinned_connect_ip,
+                            ):
+                                transferred = True
+                        except TypeError:
+                            if self.mitm_session.handle(client_socket, host, port, self, early_data=body):
+                                transferred = True
+                        return
+
+                    if self.tunnel is None:
+                        self.send_error(client_socket, 501, "Not Implemented")
+                        return
+                    sent = False
+                    upstream = None
+                    try:
+                        upstream = proxy.create_pinned_connection(
+                            host,
+                            port,
+                            timeout=float(role_d_concurrency.PROXY_TIMEOUT),
+                            connect_hosts=pinned_connect_ip,
+                            require_pinned=True,
+                        )
+                        try:
+                            upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        except OSError:
+                            pass
                         upstream.settimeout(float(role_d_concurrency.PROXY_TIMEOUT))
                         client_socket.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                         sent = True
                         self.sync.record_https_tunnel()
                         self._log("[HTTPS TUNNEL]", f"{host}:{port}")
+                        tunnel_mux = getattr(self, "_tunnel_mux", None)
+                        if (
+                            tunnel_mux is not None
+                            and not self.single_threaded
+                            and self.tunnel is getattr(proxy, "tunnel", None)
+                            and tunnel_mux.register(
+                                client_socket,
+                                upstream,
+                                early_c2u=body,
+                                idle_timeout=float(role_d_concurrency.PROXY_TIMEOUT),
+                            )
+                        ):
+                            transferred = True
+                            upstream = None
+                            return
                         if body:
                             upstream.sendall(body)
                         self.tunnel(client_socket, upstream)
-                except socket.timeout:
-                    if not sent:
-                        self.sync.record_error()
-                        self.send_error(client_socket, 504, "Gateway Timeout")
-                except OSError:
-                    if not sent:
-                        self.sync.record_error()
-                        self.send_error(client_socket, 502, "Bad Gateway")
-                return
-
-            # Plain HTTP path (Roles A + B + C + D)
-            use_cache = (not self.disable_cache) and (method == "GET")
-            cache_key = self._resolve_cache_key(url_key) if use_cache else None
-            if cache_key is not None:
-                cached_bytes = self.sync.safe_cache_get(cache_key)
-                if cached_bytes is not None:
-                    out_http = (
-                        _strip_browser_cache_headers(cached_bytes)
-                        if self.prevent_browser_cache
-                        else cached_bytes
-                    )
-                    client_socket.sendall(out_http)
-                    elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-                    self.sync.record_hit(elapsed_ms, len(cached_bytes))
-                    self._log(
-                        "[CACHE HIT]",
-                        f"{cache_key} ({elapsed_ms:.2f} ms, {len(cached_bytes)} bytes)",
-                    )
+                    except socket.timeout:
+                        if not sent:
+                            self.sync.record_error()
+                            self.send_error(client_socket, 504, "Gateway Timeout")
+                    except OSError:
+                        if not sent:
+                            self.sync.record_error()
+                            self.send_error(client_socket, 502, "Bad Gateway")
+                    finally:
+                        if upstream is not None:
+                            try:
+                                upstream.close()
+                            except OSError:
+                                pass
                     return
 
-            try:
-                result = self.forward_to_origin(host, port, request_bytes)
-            except socket.timeout:
-                self.sync.record_error()
-                self.send_error(client_socket, 504, "Gateway Timeout")
-                return
-            except OSError:
-                self.sync.record_error()
-                self.send_error(client_socket, 502, "Bad Gateway")
-                return
-
-            if isinstance(result, tuple):
-                response_bytes, handshake_rtt_ms = result
-            else:
-                response_bytes, handshake_rtt_ms = result, 0.0
-
-            cache_status = "BYPASS"
-            if cache_key is not None and response_bytes:
-                if self.is_cacheable(method, response_bytes):
-                    stored = self.sync.safe_cache_put(cache_key, response_bytes)
-                    if stored:
-                        cache_status = "CACHED"
-                    else:
-                        cache_status = "REJECTED_OVERSIZE"
-                        self.sync.record_cache_rejected()
-                else:
-                    cache_status = "UNCACHEABLE"
-                    self.sync.record_cache_uncacheable()
-
-            if response_bytes:
-                out_http = (
-                    _strip_browser_cache_headers(response_bytes)
-                    if self.prevent_browser_cache
-                    else response_bytes
+                # Plain HTTP path (Roles A + B + C + D) with Client Keep-Alive, RFC 9111 Policy/TTL/304/Vary & Singleflight Coalescing
+                path = info["path"]
+                conn_hdr = tls_session._header_value(head, b"connection") or b""
+                proxy_conn_hdr = tls_session._header_value(head, b"proxy-connection") or b""
+                client_keep_alive = (
+                    (not self.single_threaded)
+                    and version.strip() == "HTTP/1.1"
+                    and b"close" not in conn_hdr
+                    and b"close" not in proxy_conn_hdr
                 )
-                client_socket.sendall(out_http)
-            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-            self.sync.record_miss(elapsed_ms, handshake_rtt_ms)
-            self._log(
-                "[CACHE MISS]",
-                f"{cache_key or url_key} ({elapsed_ms:.2f} ms | Handshake: {handshake_rtt_ms:.2f} ms | {cache_status})",
-            )
+
+                use_cache = (not self.disable_cache) and (method == "GET")
+                http_lookup_decision = (
+                    self._plain_http_policy.can_lookup(method=method, path=path, request_head=head)
+                    if use_cache
+                    else cache_policy.CacheDecision(False, "deny:cache_disabled")
+                )
+                base_cache_key = (
+                    self._resolve_cache_key(url_key)
+                    if (use_cache and http_lookup_decision.allowed)
+                    else None
+                )
+                cache_key = (
+                    cache_policy.vary_cache_key(base_cache_key, head)
+                    if base_cache_key is not None
+                    else None
+                )
+
+                stale_bytes = None
+                revalidation_injected = False
+                forward_request_bytes = request_bytes
+
+                if cache_key is not None:
+                    cache_state, cached_bytes, entry_meta = self.sync.safe_cache_get_entry(cache_key)
+                    if cache_state == "FRESH" and cached_bytes is not None:
+                        meta = entry_meta or {}
+                        keep = tls_session.sendall_formatted(
+                            client_socket,
+                            cached_bytes,
+                            method,
+                            client_keep_alive,
+                            head_end=meta.get("head_end"),
+                            age_seconds=meta.get("age", 0),
+                            strip_browser_cache=self.prevent_browser_cache,
+                            trusted_framed=True,
+                        )
+                        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                        self.sync.record_hit(elapsed_ms, len(cached_bytes))
+                        self._log(
+                            "[CACHE HIT]",
+                            f"{cache_key} ({elapsed_ms:.2f} ms, {len(cached_bytes)} bytes)",
+                        )
+                        if not keep or not _park_or_continue(rem_next):
+                            return
+                        continue
+                    if cache_state == "STALE" and cached_bytes is not None:
+                        meta = entry_meta or {}
+                        stale_bytes = cached_bytes
+                        cond_head, revalidation_injected = cache_policy.add_conditional_headers(
+                            head,
+                            etag=meta.get("etag"),
+                            last_modified=meta.get("last_modified"),
+                        )
+                        if revalidation_injected:
+                            forward_request_bytes = cond_head + b"\r\n\r\n" + body
+
+                coalesce_call = None
+                is_leader = False
+                if self.enable_coalescing and cache_key is not None and stale_bytes is None:
+                    coalesce_call, is_leader = self._http_coalescer.acquire(cache_key)
+                    if not is_leader:
+                        coalesce_call.event.wait(timeout=float(role_d_concurrency.PROXY_TIMEOUT))
+                        if coalesce_call.cacheable and coalesce_call.response:
+                            keep = tls_session.sendall_formatted(
+                                client_socket,
+                                coalesce_call.response,
+                                method,
+                                client_keep_alive,
+                                strip_browser_cache=self.prevent_browser_cache,
+                                trusted_framed=True,
+                            )
+                            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                            self.sync.record_coalesced_hit(
+                                elapsed_ms, len(coalesce_call.response), is_https=False
+                            )
+                            self._log(
+                                "[HTTP COAL]",
+                                f"{cache_key} ({elapsed_ms:.2f} ms | singleflight)",
+                            )
+                            if not keep or not _park_or_continue(rem_next):
+                                return
+                            continue
+                        coalesce_call = None
+
+                leader_resp = None
+                leader_cacheable = False
+                leader_err = None
+                max_item_cap = getattr(self.sync.cache_engine, "max_item_bytes", proxy.MAX_BODY_BYTES) or proxy.MAX_BODY_BYTES
+
+                def _http_decide_buffer(resp_head, code, content_length, is_chunked):
+                    if cache_key is None:
+                        return False, "bypass"
+                    head_dec = self._plain_http_policy.evaluate_response_head(
+                        method=method,
+                        path=path,
+                        resp_head=resp_head,
+                        request_head=head,
+                        skip_request_check=True,
+                    )
+                    if not head_dec.allowed:
+                        self._plain_http_policy._record(self._plain_http_policy._store_counts, head_dec)
+                        return False, head_dec.reason
+                    if content_length is not None and content_length > max_item_cap:
+                        return False, "oversize"
+                    return True, None
+
+                def _http_format_head(resp_head, known_len):
+                    return tls_session.format_response_head(
+                        resp_head,
+                        body_len=known_len,
+                        method=method,
+                        keep_alive=client_keep_alive,
+                        strip_browser_cache=self.prevent_browser_cache,
+                        trusted_framed=True,
+                    )
+
+                http_stream_ctx = {
+                    "client_sock": client_socket,
+                    "max_buffer_bytes": max_item_cap,
+                    "decide_buffer_fn": _http_decide_buffer,
+                    "format_head_fn": _http_format_head,
+                }
+                try:
+                    try:
+                        try:
+                            result = self.forward_to_origin(
+                                host,
+                                port,
+                                forward_request_bytes,
+                                connect_host=pinned_connect_ip,
+                                stream_ctx=http_stream_ctx,
+                            )
+                        except TypeError:
+                            try:
+                                result = self.forward_to_origin(
+                                    host, port, forward_request_bytes, connect_host=pinned_connect_ip
+                                )
+                            except TypeError:
+                                result = self.forward_to_origin(host, port, forward_request_bytes)
+                    except proxy.StreamRelayError as exc:
+                        leader_err = exc
+                        self.sync.record_error()
+                        return
+                    except proxy.RequestTooLargeError as exc:
+                        leader_err = exc
+                        self.sync.record_error()
+                        self.send_error(client_socket, exc.status_code, exc.reason)
+                        return
+                    except socket.timeout as exc:
+                        leader_err = exc
+                        self.sync.record_error()
+                        self.send_error(client_socket, 504, "Gateway Timeout")
+                        return
+                    except ValueError as exc:
+                        leader_err = exc
+                        self.sync.record_error()
+                        self.send_error(client_socket, 502, "Bad Gateway")
+                        return
+                    except OSError as exc:
+                        leader_err = exc
+                        self.sync.record_error()
+                        self.send_error(client_socket, 502, "Bad Gateway")
+                        return
+
+                    if isinstance(result, tuple):
+                        response_bytes, handshake_rtt_ms = result
+                    else:
+                        response_bytes, handshake_rtt_ms = result, 0.0
+
+                    streamed_http = http_stream_ctx.get("streamed_info")
+                    if streamed_http is not None:
+                        if stale_bytes is not None:
+                            self.sync.safe_cache_delete(cache_key)
+                        skip_r = streamed_http.get("skip_reason") or "bypass"
+                        if cache_key is not None:
+                            if skip_r == "oversize":
+                                cache_status = "STREAMED_OVERSIZE"
+                                self.sync.record_cache_rejected()
+                            else:
+                                cache_status = "STREAMED_UNCACHEABLE"
+                                self.sync.record_cache_uncacheable()
+                        else:
+                            cache_status = "STREAMED_BYPASS"
+                        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                        self.sync.record_miss(elapsed_ms, handshake_rtt_ms)
+                        self._log(
+                            "[HTTP STRM ]",
+                            f"{cache_key or url_key} ({elapsed_ms:.2f} ms | {cache_status})",
+                        )
+                        keep = bool(streamed_http.get("client_keep_alive", False))
+                        if not keep or not _park_or_continue(rem_next):
+                            return
+                        continue
+
+                    if not response_bytes or b"\r\n\r\n" not in response_bytes:
+                        self.sync.record_error()
+                        self.send_error(client_socket, 502, "Bad Gateway")
+                        return
+
+                    # STALE 조건부 재검증 -> 304 Not Modified 수신 시 병합 응답을 재검증 후 캐시 갱신
+                    if (
+                        stale_bytes is not None
+                        and cache_policy.parse_status_code(response_bytes) == 304
+                    ):
+                        merged_http = cache_policy.merge_304_response(stale_bytes, response_bytes)
+                        merged_ok = self.is_cacheable(method, merged_http) and (
+                            self._plain_http_policy.can_store(
+                                method=method,
+                                path=path,
+                                response_bytes=merged_http,
+                                request_head=head,
+                            ).allowed
+                        )
+                        if merged_ok:
+                            new_meta = cache_policy.extract_cache_metadata(merged_http)
+                            self.sync.safe_cache_put(
+                                cache_key,
+                                merged_http,
+                                ttl=new_meta["ttl"],
+                                etag=new_meta["etag"],
+                                last_modified=new_meta["last_modified"],
+                                swr=new_meta.get("swr"),
+                                must_revalidate=new_meta.get("must_revalidate", False),
+                                initial_age=new_meta.get("initial_age", 0),
+                            )
+                        else:
+                            self.sync.safe_cache_delete(cache_key)
+                        reply_http = merged_http if revalidation_injected else response_bytes
+                        keep = tls_session.sendall_formatted(
+                            client_socket,
+                            reply_http,
+                            method,
+                            client_keep_alive,
+                            strip_browser_cache=self.prevent_browser_cache,
+                            trusted_framed=True,
+                        )
+                        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                        self.sync.record_revalidated_304(
+                            elapsed_ms, len(stale_bytes), handshake_rtt_ms
+                        )
+                        self._log(
+                            "[CACHE 304]",
+                            f"{cache_key} ({elapsed_ms:.2f} ms | revalidated)",
+                        )
+                        if not keep or not _park_or_continue(rem_next):
+                            return
+                        continue
+
+                    http_framed_ok = bool(http_stream_ctx.get("framed_complete", False))
+                    http_resp_truncated = bool(http_stream_ctx.get("truncated", False))
+                    cache_status = "BYPASS"
+                    if cache_key is not None and response_bytes:
+                        policy_ok = self._plain_http_policy.can_store(
+                            method=method,
+                            path=path,
+                            response_bytes=response_bytes,
+                            request_head=head,
+                            skip_request_check=True,
+                            chunked_verified=http_framed_ok,
+                        ).allowed
+                        # 기본 lru_cache.is_cacheable 은 _plain_http_policy.can_store 의 부분집합이므로 중복 스캔 생략
+                        store_ok = policy_ok if (self.is_cacheable is lru_cache.is_cacheable) else (
+                            policy_ok and self.is_cacheable(method, response_bytes)
+                        )
+                        if store_ok:
+                            leader_resp = response_bytes
+                            leader_cacheable = True
+                            put_meta = cache_policy.extract_cache_metadata(response_bytes)
+                            stored = self.sync.safe_cache_put(
+                                cache_key,
+                                response_bytes,
+                                ttl=put_meta["ttl"],
+                                etag=put_meta["etag"],
+                                last_modified=put_meta["last_modified"],
+                                swr=put_meta.get("swr"),
+                                must_revalidate=put_meta.get("must_revalidate", False),
+                                initial_age=put_meta.get("initial_age", 0),
+                            )
+                            if stored:
+                                cache_status = "CACHED"
+                            else:
+                                cache_status = "REJECTED_OVERSIZE"
+                                self.sync.record_cache_rejected()
+                        else:
+                            if stale_bytes is not None:
+                                self.sync.safe_cache_delete(cache_key)
+                            cache_status = "UNCACHEABLE"
+                            self.sync.record_cache_uncacheable()
+                finally:
+                    if is_leader and coalesce_call is not None and cache_key is not None:
+                        self._http_coalescer.complete(
+                            cache_key,
+                            coalesce_call,
+                            response=leader_resp,
+                            cacheable=leader_cacheable,
+                            error=leader_err,
+                        )
+
+                keep = False
+                if response_bytes:
+                    keep = tls_session.sendall_formatted(
+                        client_socket,
+                        response_bytes,
+                        method,
+                        (False if http_resp_truncated else client_keep_alive),
+                        strip_browser_cache=self.prevent_browser_cache,
+                        trusted_framed=http_framed_ok,
+                    )
+                elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+                self.sync.record_miss(elapsed_ms, handshake_rtt_ms)
+                self._log(
+                    "[CACHE MISS]",
+                    f"{cache_key or url_key} ({elapsed_ms:.2f} ms | Handshake: {handshake_rtt_ms:.2f} ms | {cache_status})",
+                )
+                if not keep or not _park_or_continue(rem_next):
+                    return
 
         except Exception:
             self.sync.record_error()
         finally:
             self.sync.on_thread_end()
-            try:
-                client_socket.close()
-            except Exception:
-                pass
+            if not transferred:
+                try:
+                    client_socket.close()
+                except Exception:
+                    pass
             self.sync.thread_limiter.release()
 
 
@@ -926,7 +1990,6 @@ def _load_dotenv_file(env_path: str | None = None) -> bool:
         candidates.extend([
             str(base_dir / ".env"),
             str(base_dir.parent / ".env"),
-            str(Path.cwd() / ".env"),
         ])
 
     seen: set[str] = set()
@@ -1026,6 +2089,33 @@ def find_chrome_executable() -> str | None:
     for browser in find_installed_browsers():
         if browser["id"] == "chrome":
             return browser["path"]
+    return None
+
+
+def _browser_connect_host(listen_host: str) -> str:
+    """Map wildcard bind addresses (0.0.0.0 / ::) to 127.0.0.1 for local browser launch."""
+    host = (listen_host or "").strip()
+    if host in ("", "0.0.0.0", "::", "[::]"):
+        return "127.0.0.1"
+    return host
+
+
+def _detect_lan_ip() -> str | None:
+    """Best-effort detection of the local LAN IPv4 address for multi-user proxy sharing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
     return None
 
 
@@ -1176,6 +2266,12 @@ def build_unified_server(
     upstream_cafile: str | None = None,
     enable_upstream_pool: bool = True,
     prevent_browser_cache: bool = False,
+    enable_swr: bool = True,
+    default_swr_sec: float = 60.0,
+    enable_coalescing: bool = True,
+    prewarm_targets: bool = False,
+    allowed_connect_ports=DEFAULT_ALLOWED_CONNECT_PORTS,
+    allow_private_targets: bool = False,
 ) -> UnifiedHttpsProxyServer:
     """Assemble Role 1 + Role 2 + Role 3 + Role 4 into one ready-to-start proxy server."""
     policy_obj = None
@@ -1194,7 +2290,17 @@ def build_unified_server(
             verbose=verbose,
             enable_upstream_pool=enable_upstream_pool,
             prevent_browser_cache=prevent_browser_cache,
+            enable_swr=enable_swr,
+            default_swr_sec=default_swr_sec,
+            enable_coalescing=enable_coalescing,
         )
+        if prewarm_targets:
+            threading.Thread(
+                target=session_obj.prewarm_hosts,
+                args=(policy_obj.domains.targets,),
+                daemon=True,
+                name="cert-prewarm",
+            ).start()
 
     cache_engine = lru_cache.LRUCache(
         max_bytes=max_bytes,
@@ -1221,6 +2327,9 @@ def build_unified_server(
         policy_obj=policy_obj,
         enable_upstream_pool=enable_upstream_pool,
         prevent_browser_cache=prevent_browser_cache,
+        enable_coalescing=enable_coalescing,
+        allowed_connect_ports=allowed_connect_ports,
+        allow_private_targets=allow_private_targets,
     )
 
 
@@ -1247,14 +2356,44 @@ def _start_rich_https_origin(cert_path: str, key_path: str):
                 if inm == '"css-v1"':
                     self.send_response(304)
                     self.send_header("ETag", '"css-v1"')
-                    self.send_header("Cache-Control", "public, max-age=600")
+                    self.send_header("Cache-Control", "public, max-age=600, must-revalidate")
                     self.end_headers()
                     return
                 body = b"body { color: #0f0; }"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/css; charset=utf-8")
                 self.send_header("ETag", '"css-v1"')
-                self.send_header("Cache-Control", "public, max-age=1")
+                self.send_header("Cache-Control", "public, max-age=1, must-revalidate")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if clean == "/swr.css":
+                inm = (self.headers.get("If-None-Match") or "").strip()
+                if inm == '"swr-v1"':
+                    time.sleep(0.15)  # Slow origin 304 to prove SWR returns immediately from RAM
+                    self.send_response(304)
+                    self.send_header("ETag", '"swr-v1"')
+                    self.send_header("Cache-Control", "public, max-age=600, stale-while-revalidate=60")
+                    self.end_headers()
+                    return
+                body = b"body { color: #0ff; }"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("ETag", '"swr-v1"')
+                self.send_header("Cache-Control", "public, max-age=1, stale-while-revalidate=60")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if clean == "/slow-coalesce.css":
+                time.sleep(0.12)
+                body = b"body { margin: 0; /* coalesced */ }"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css; charset=utf-8")
+                self.send_header("Cache-Control", "public, max-age=600")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -1328,8 +2467,15 @@ def run_all_self_tests() -> bool:
 
     print("\n================ [Stage 2] Role 2 tls_session --self-test =================")
     orig_srv_cls = role_d_concurrency.MultiThreadedProxyServer
+
+    class _LocalTestUnifiedProxyServer(UnifiedHttpsProxyServer):
+        def __init__(self, *a, **kw):
+            kw.setdefault("allowed_connect_ports", None)
+            kw.setdefault("allow_private_targets", True)
+            super().__init__(*a, **kw)
+
     try:
-        role_d_concurrency.MultiThreadedProxyServer = UnifiedHttpsProxyServer
+        role_d_concurrency.MultiThreadedProxyServer = _LocalTestUnifiedProxyServer
         ok_tls = tls_session._self_test()
     finally:
         role_d_concurrency.MultiThreadedProxyServer = orig_srv_cls
@@ -1357,6 +2503,8 @@ def run_all_self_tests() -> bool:
                 target_spec="localhost, .google.com",
                 enable_https_cache=True,
                 upstream_cafile=ca_file,
+                allowed_connect_ports=None,
+                allow_private_targets=True,
             )
             threading.Thread(target=srv.start_server, daemon=True).start()
             pport = srv.wait_until_ready()
@@ -1458,21 +2606,27 @@ def run_all_self_tests() -> bool:
                     and tls_pool_stats.get("hits", 0) >= 1,
                 )
 
-                # 7) ControlServer live stats & dynamic blacklist (block -> 403 -> unblock)
+                # 7) ControlServer live stats & dynamic blacklist (token auth + block -> 403 -> unblock)
                 ctrl = ControlServer(srv)
                 ctrl_port = ctrl.start()
                 try:
-                    st = _control_rpc(ctrl_port, {"cmd": "stats"})
-                    add_res = _control_rpc(ctrl_port, {"cmd": "block", "domain": "www.DYNAMIC-BLOCK.example."})
+                    unauth = _control_rpc(ctrl_port, {"cmd": "stats"}, token="wrong-token")
+                    st = _control_rpc(ctrl_port, {"cmd": "stats"}, token=ctrl.auth_token)
+                    add_res = _control_rpc(
+                        ctrl_port, {"cmd": "block", "domain": "www.DYNAMIC-BLOCK.example."}, token=ctrl.auth_token
+                    )
                     blk_resp = role_d_concurrency._send_raw_proxy_request(
                         pport,
                         "GET http://dynamic-block.example/test HTTP/1.1",
                         "Host: dynamic-block.example\r\n",
                     )
-                    rm_res = _control_rpc(ctrl_port, {"cmd": "unblock", "domain": "dynamic-block.example"})
+                    rm_res = _control_rpc(
+                        ctrl_port, {"cmd": "unblock", "domain": "dynamic-block.example"}, token=ctrl.auth_token
+                    )
                     check(
-                        "7. 제어 소켓(ControlServer): 실시간 통계 조회 및 블랙리스트 동적 추가(403)·해제",
-                        st.get("ok") is True
+                        "7. 제어 소켓(ControlServer): 토큰 인증 + 실시간 통계 조회 및 블랙리스트 동적 추가(403)·해제",
+                        unauth.get("ok") is False
+                        and st.get("ok") is True
                         and "report" in st
                         and add_res.get("ok") is True
                         and "dynamic-block.example" in add_res.get("blacklist", [])
@@ -1559,6 +2713,82 @@ def run_all_self_tests() -> bool:
                     and b_gz2 == b_gz1
                     and b_mix2 == b_mix1
                     and calls.get("/vary.css") == 3,
+                )
+
+                # 11) RFC 5861 stale-while-revalidate (SWR) 비동기 재검증 검증
+                _, s_swr = tls_session._connect(pport, "localhost", oport, ca_file)
+                try:
+                    _, b_swr1 = _https_get_raw(s_swr, "localhost", "/swr.css")
+                    time.sleep(1.15)  # max-age=1 만료 -> STALE 상태 진입
+                    t_swr0 = time.perf_counter()
+                    h_swr2, b_swr2 = _https_get_raw(s_swr, "localhost", "/swr.css")
+                    swr_ms = (time.perf_counter() - t_swr0) * 1000.0
+                    time.sleep(0.35)  # 백그라운드 304 완료 대기 (원 서버 150ms 지연)
+                    _, b_swr3 = _https_get_raw(s_swr, "localhost", "/swr.css")
+                finally:
+                    s_swr.close()
+                rep_swr = srv.sync.get_benchmark_report()
+                check(
+                    f"11. RFC 5861 SWR 비동기 재검증: 원 서버 150ms 지연에도 즉시 메모리 응답({swr_ms:.1f}ms) + 백그라운드 304 갱신",
+                    b"200 OK" in h_swr2
+                    and b_swr1 == b_swr2 == b_swr3
+                    and swr_ms < 50.0
+                    and calls.get("/swr.css") == 2
+                    and rep_swr.get("https_swr_hits", 0) >= 1
+                    and rep_swr.get("https_bg_revalidations", 0) >= 1,
+                )
+
+                # 12) Singleflight Request Coalescing: 동시 8스레드 MISS -> 원 서버 1회만 호출
+                coal_results: list[bytes] = []
+                coal_lock = threading.Lock()
+                coal_barrier = threading.Barrier(8)
+
+                def _coal_worker():
+                    _, s_c = tls_session._connect(pport, "localhost", oport, ca_file)
+                    try:
+                        coal_barrier.wait(timeout=5.0)
+                        _, b_c = _https_get_raw(s_c, "localhost", "/slow-coalesce.css")
+                        with coal_lock:
+                            coal_results.append(b_c)
+                    finally:
+                        s_c.close()
+
+                coal_threads = [threading.Thread(target=_coal_worker) for _ in range(8)]
+                for ct in coal_threads:
+                    ct.start()
+                for ct in coal_threads:
+                    ct.join(timeout=10.0)
+                rep_coal = srv.sync.get_benchmark_report()
+                check(
+                    "12. Request Coalescing(Singleflight): 동시 8요청 MISS 병합 -> 원 서버 1회 호출",
+                    len(coal_results) == 8
+                    and all(b"coalesced" in r for r in coal_results)
+                    and calls.get("/slow-coalesce.css") == 1
+                    # A request that arrives just after the leader finishes is a cache HIT, not a merge.
+                    and rep_coal.get("coalesced_requests", 0) >= 1,
+                )
+
+                # 13) 평문 HTTP Client↔Proxy Keep-Alive: 단일 클라이언트 TCP 연결로 2연속 요청 처리
+                ka_http_origin = _http_server.ThreadingHTTPServer(("127.0.0.1", 0), _KeepAliveHttpHandler)
+                ka_http_port = ka_http_origin.server_address[1]
+                threading.Thread(target=ka_http_origin.serve_forever, daemon=True).start()
+                try:
+                    with socket.create_connection(("127.0.0.1", pport), timeout=5.0) as csock:
+                        csock.sendall(
+                            f"GET http://127.0.0.1:{ka_http_port}/ka1 HTTP/1.1\r\n"
+                            f"Host: 127.0.0.1:{ka_http_port}\r\nConnection: keep-alive\r\n\r\n".encode("latin-1")
+                        )
+                        r_ka1, can_ka1 = proxy.recv_response(csock, method="GET")
+                        csock.sendall(
+                            f"GET http://127.0.0.1:{ka_http_port}/ka2 HTTP/1.1\r\n"
+                            f"Host: 127.0.0.1:{ka_http_port}\r\nConnection: close\r\n\r\n".encode("latin-1")
+                        )
+                        r_ka2, _ = proxy.recv_response(csock, method="GET")
+                finally:
+                    ka_http_origin.shutdown()
+                check(
+                    "13. 평문 HTTP Client↔Proxy Keep-Alive: 단일 TCP 소켓에서 2연속 요청 정상 처리",
+                    b"http:/ka1" in r_ka1 and can_ka1 and b"http:/ka2" in r_ka2,
                 )
             finally:
                 srv.stop()
@@ -1797,15 +3027,26 @@ class LiveDashboard:
 
 
 class ControlServer:
-    """Localhost-only JSON-line RPC server for the separate control/stats terminal window."""
+    """Localhost-only authenticated JSON-line RPC server for the separate control/stats terminal window."""
 
-    def __init__(self, proxy_server: UnifiedHttpsProxyServer, host: str = "127.0.0.1", port: int = 0):
+    def __init__(
+        self,
+        proxy_server: UnifiedHttpsProxyServer,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        auth_token: str | None = None,
+        max_connections: int = 8,
+    ):
         self.proxy_server = proxy_server
         self.host = host
         self.port = port
+        self.auth_token = auth_token or secrets.token_hex(24)
+        self._conn_sem = threading.BoundedSemaphore(max(1, int(max_connections)))
         self._sock: socket.socket | None = None
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._clients_lock = threading.Lock()
+        self._active_clients: set[socket.socket] = set()
         self.bound_port: int | None = None
 
     def start(self) -> int:
@@ -1827,6 +3068,18 @@ class ControlServer:
                 self._sock.close()
             except OSError:
                 pass
+        with self._clients_lock:
+            clients = list(self._active_clients)
+            self._active_clients.clear()
+        for c in clients:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                c.close()
+            except OSError:
+                pass
 
     def _serve(self) -> None:
         assert self._sock is not None
@@ -1837,40 +3090,93 @@ class ControlServer:
                 continue
             except OSError:
                 break
-            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            if not self._conn_sem.acquire(blocking=False):
+                try:
+                    conn.sendall(
+                        (json.dumps({"ok": False, "message": "제어 소켓 동시 접속 한도 초과"}, ensure_ascii=False) + "\n").encode("utf-8")
+                    )
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                continue
+            try:
+                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            except Exception:
+                self._conn_sem.release()
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
     def _handle_client(self, conn: socket.socket) -> None:
-        with conn:
-            conn.settimeout(3.0)
-            data = bytearray()
-            while b"\n" not in data and len(data) < 8192:
+        with self._clients_lock:
+            self._active_clients.add(conn)
+        try:
+            with conn:
                 try:
-                    chunk = conn.recv(4096)
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 except OSError:
-                    return
-                if not chunk:
-                    break
-                data.extend(chunk)
-            line = bytes(data).split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
-            if not line:
-                return
-            try:
-                req = json.loads(line)
-            except json.JSONDecodeError:
-                resp = {"ok": False, "message": "잘못된 JSON 요청"}
-            else:
-                resp = self._dispatch(req)
-            try:
-                conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
-            except OSError:
-                pass
+                    pass
+                data = bytearray()
+                keep_alive_conn = False
+                while not self._stop_event.is_set():
+                    conn.settimeout(1.0 if keep_alive_conn else 3.0)
+                    while b"\n" not in data and len(data) < 8192:
+                        try:
+                            chunk = conn.recv(4096)
+                        except socket.timeout:
+                            if keep_alive_conn and not self._stop_event.is_set():
+                                continue
+                            return
+                        except OSError:
+                            return
+                        if not chunk:
+                            return
+                        data.extend(chunk)
+                    nl = data.find(b"\n")
+                    if nl == -1:
+                        return
+                    raw_line = bytes(data[:nl])
+                    del data[:nl + 1]
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        if not keep_alive_conn:
+                            return
+                        continue
+                    try:
+                        req = json.loads(line)
+                    except json.JSONDecodeError:
+                        resp = {"ok": False, "message": "잘못된 JSON 요청"}
+                        keep_alive_conn = False
+                    else:
+                        if isinstance(req, dict) and req.get("keep_alive"):
+                            keep_alive_conn = True
+                        resp = self._dispatch(req)
+                    try:
+                        conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                    except OSError:
+                        return
+                    if not keep_alive_conn:
+                        return
+        finally:
+            with self._clients_lock:
+                self._active_clients.discard(conn)
+            self._conn_sem.release()
 
     def _dispatch(self, req: dict) -> dict:
+        provided = str(req.get("token", ""))
+        if not hmac.compare_digest(provided, self.auth_token):
+            return {"ok": False, "message": "인증 실패 (유효하지 않은 제어 토큰)"}
         cmd = str(req.get("cmd", "")).strip().lower()
         if cmd == "stats":
+            include_pct = bool(req.get("full", False))
             return {
                 "ok": True,
-                "report": self.proxy_server.sync.get_benchmark_report(),
+                "report": self.proxy_server.sync.get_benchmark_report(include_percentiles=include_pct),
                 "blacklist": self.proxy_server.get_blacklist(),
             }
         if cmd == "block":
@@ -1885,10 +3191,14 @@ class ControlServer:
         return {"ok": False, "message": f"알 수 없는 명령: {cmd}"}
 
 
-def _control_rpc(port: int, payload: dict, timeout: float = 2.0) -> dict:
+def _control_rpc(port: int, payload: dict, timeout: float = 2.0, token: str | None = None) -> dict:
+    body = dict(payload)
+    tok = token if token is not None else os.environ.get("LRUPROXY_CONTROL_TOKEN", "")
+    if tok and "token" not in body:
+        body["token"] = tok
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
         sock.settimeout(timeout)
-        sock.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        sock.sendall((json.dumps(body, ensure_ascii=False) + "\n").encode("utf-8"))
         buf = bytearray()
         while b"\n" not in buf:
             chunk = sock.recv(4096)
@@ -1915,6 +3225,54 @@ def run_control_console(control_port: int) -> None:
     buf: list[str] = []
     status_msg = "명령 예시: block naver.com | unblock naver.com | clear | quit"
     started_at = time.monotonic()
+    rpc_token = os.environ.get("LRUPROXY_CONTROL_TOKEN", "")
+    rpc_sock: socket.socket | None = None
+    rpc_rx = bytearray()
+
+    def _close_rpc_sock() -> None:
+        nonlocal rpc_sock
+        if rpc_sock is not None:
+            try:
+                rpc_sock.close()
+            except OSError:
+                pass
+            rpc_sock = None
+        rpc_rx.clear()
+
+    def _rpc_call(payload: dict, timeout: float = 2.0) -> dict:
+        nonlocal rpc_sock
+        body = dict(payload)
+        body["keep_alive"] = True
+        if rpc_token and "token" not in body:
+            body["token"] = rpc_token
+        wire = (json.dumps(body, ensure_ascii=False) + "\n").encode("utf-8")
+        last_err: OSError | None = None
+        for _ in range(2):
+            try:
+                if rpc_sock is None:
+                    s = socket.create_connection(("127.0.0.1", control_port), timeout=timeout)
+                    try:
+                        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    except OSError:
+                        pass
+                    s.settimeout(timeout)
+                    rpc_sock = s
+                    rpc_rx.clear()
+                rpc_sock.sendall(wire)
+                while b"\n" not in rpc_rx:
+                    chunk = rpc_sock.recv(4096)
+                    if not chunk:
+                        raise ConnectionResetError("control socket closed")
+                    rpc_rx.extend(chunk)
+                nl = rpc_rx.find(b"\n")
+                raw_ln = bytes(rpc_rx[:nl])
+                del rpc_rx[:nl + 1]
+                text = raw_ln.decode("utf-8", errors="replace").strip()
+                return json.loads(text) if text else {"ok": False, "message": "빈 응답"}
+            except OSError as exc:
+                last_err = exc
+                _close_rpc_sock()
+        raise last_err if last_err is not None else OSError("control rpc failed")
 
     if has_msvcrt and msvcrt is not None:
         sys.stdout.write("\033[2J\033[H")
@@ -1934,7 +3292,7 @@ def run_control_console(control_port: int) -> None:
             status_msg = "명령: block <도메인> | unblock <도메인> | list | clear | quit"
             return True
         if verb in ("list", "ls"):
-            res = _control_rpc(control_port, {"cmd": "stats"})
+            res = _rpc_call({"cmd": "stats"})
             bl = res.get("blacklist", [])
             status_msg = f"블랙리스트 ({len(bl)}개): {', '.join(bl) if bl else '(비어 있음)'}"
             return True
@@ -1942,18 +3300,18 @@ def run_control_console(control_port: int) -> None:
             if not arg:
                 status_msg = "사용법: block <도메인>  (예: block naver.com)"
                 return True
-            res = _control_rpc(control_port, {"cmd": "block", "domain": arg})
+            res = _rpc_call({"cmd": "block", "domain": arg})
             status_msg = str(res.get("message", ""))
             return True
         if verb in ("unblock", "del", "rm", "remove"):
             if not arg:
                 status_msg = "사용법: unblock <도메인>  (예: unblock game.com)"
                 return True
-            res = _control_rpc(control_port, {"cmd": "unblock", "domain": arg})
+            res = _rpc_call({"cmd": "unblock", "domain": arg})
             status_msg = str(res.get("message", ""))
             return True
         if verb == "clear":
-            res = _control_rpc(control_port, {"cmd": "clear_cache"})
+            res = _rpc_call({"cmd": "clear_cache"})
             status_msg = str(res.get("message", ""))
             return True
         status_msg = f"알 수 없는 명령 '{verb}' (help 입력 시 안내)"
@@ -2034,25 +3392,30 @@ def run_control_console(control_port: int) -> None:
         sys.stdout.flush()
 
     if not has_msvcrt or msvcrt is None:
-        while True:
-            try:
-                snap = _control_rpc(control_port, {"cmd": "stats"})
-            except OSError:
-                break
-            _render(snap)
-            try:
-                line = input()
-            except EOFError:
-                break
-            if not _execute_cmd(line):
-                break
+        try:
+            while True:
+                try:
+                    snap = _rpc_call({"cmd": "stats"})
+                except OSError:
+                    break
+                _render(snap)
+                try:
+                    line = input()
+                except EOFError:
+                    break
+                if not _execute_cmd(line):
+                    break
+        finally:
+            _close_rpc_sock()
         return
 
     last_refresh = 0.0
+    last_snap: dict | None = None
     try:
         while True:
             now = time.monotonic()
-            dirty = False
+            key_dirty = False
+            need_rpc = False
             while msvcrt.kbhit():
                 ch = msvcrt.getwch()
                 if ch in ("\r", "\n"):
@@ -2064,11 +3427,12 @@ def run_control_console(control_port: int) -> None:
                         return
                     if not keep:
                         return
-                    dirty = True
+                    need_rpc = True
+                    key_dirty = True
                 elif ch == "\x08":
                     if buf:
                         buf.pop()
-                        dirty = True
+                        key_dirty = True
                 elif ch == "\x03":
                     return
                 elif ch in ("\x00", "\xe0"):
@@ -2076,21 +3440,38 @@ def run_control_console(control_port: int) -> None:
                         msvcrt.getwch()
                 elif ch >= " ":
                     buf.append(ch)
-                    dirty = True
+                    key_dirty = True
 
-            if dirty or (now - last_refresh) >= 0.4:
+            if last_snap is None or need_rpc or (now - last_refresh) >= 0.5:
                 try:
-                    snap = _control_rpc(control_port, {"cmd": "stats"})
+                    last_snap = _rpc_call({"cmd": "stats"})
                 except OSError:
                     break
-                _render(snap)
+                _render(last_snap)
                 last_refresh = now
+            elif key_dirty:
+                # 키 입력 시 불필요한 RPC 왕복 없이 로컬 스냅샷으로 입력줄만 즉시 재렌더링
+                _render(last_snap)
             time.sleep(0.05)
     except KeyboardInterrupt:
         pass
+    finally:
+        _close_rpc_sock()
+
+
+def _configure_utf8_stdio() -> None:
+    """Ensure UTF-8 output even when frozen EXE stdout/stderr is piped or redirected on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 
 def main() -> None:
+    _configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Unified 4-Role HTTP & Selective-Domain HTTPS Caching Proxy"
     )
@@ -2121,6 +3502,31 @@ def main() -> None:
         "--no-upstream-pool",
         action="store_true",
         help="Disable upstream HTTP/TLS Keep-Alive connection pooling (use Connection: close)",
+    )
+    parser.add_argument(
+        "--no-swr",
+        action="store_true",
+        help="Disable RFC 5861 stale-while-revalidate async background revalidation (force sync 304)",
+    )
+    parser.add_argument(
+        "--swr-window",
+        type=float,
+        default=60.0,
+        help=(
+            "Static-asset SWR grace window in seconds when origin omits stale-while-revalidate "
+            "(default: 60.0; freshness-vs-latency tradeoff, skipped on must-revalidate; "
+            "set 0 for origin-header-only SWR)"
+        ),
+    )
+    parser.add_argument(
+        "--no-coalesce",
+        action="store_true",
+        help="Disable Singleflight request coalescing for concurrent MISS requests",
+    )
+    parser.add_argument(
+        "--no-prewarm",
+        action="store_true",
+        help="Disable background host certificate pre-warming at startup",
     )
     parser.add_argument("--url", default="", help="Initial URL to open in browser")
     parser.add_argument(
@@ -2163,6 +3569,16 @@ def main() -> None:
         type=float,
         default=30.0,
         help="Seconds between cache-tuning agent rounds while running (default: 30, 0 = off)",
+    )
+    parser.add_argument(
+        "--connect-ports",
+        default="443",
+        help="Comma-separated allowed CONNECT tunnel ports, or 'all' (default: 443)",
+    )
+    parser.add_argument(
+        "--allow-private-targets",
+        action="store_true",
+        help="Allow proxying to localhost/private/loopback targets (disabled by default to prevent SSRF)",
     )
     parser.add_argument("--save-report", default=None, help="Save final benchmark & policy report JSON to path")
     parser.add_argument("--self-test", action="store_true", help="Run Role 2, Role 3, and Unified 4-Role self-tests")
@@ -2214,6 +3630,7 @@ def main() -> None:
         if not browsers:
             print("[브라우저] 실행 가능한 Chromium 계열 브라우저를 찾지 못해 프록시만 실행합니다.")
 
+    allowed_connect_ports = _parse_connect_ports(args.connect_ports)
     server = build_unified_server(
         host=args.host,
         port=args.port,
@@ -2230,6 +3647,12 @@ def main() -> None:
         allow_request_cookie=args.allow_request_cookie,
         enable_upstream_pool=not args.no_upstream_pool,
         prevent_browser_cache=not args.keep_browser_cache,
+        enable_swr=not args.no_swr,
+        default_swr_sec=args.swr_window,
+        enable_coalescing=not args.no_coalesce,
+        prewarm_targets=(enable_https_cache and not args.no_prewarm),
+        allowed_connect_ports=allowed_connect_ports,
+        allow_private_targets=bool(args.allow_private_targets),
     )
 
     srv_thread = threading.Thread(target=server.start_server, daemon=True)
@@ -2237,6 +3660,10 @@ def main() -> None:
     bound_port = server.wait_until_ready()
 
     print(f"Unified Proxy listening on http://{args.host}:{bound_port}")
+    if args.host in ("", "0.0.0.0", "::", "[::]"):
+        lan_ip = _detect_lan_ip()
+        if lan_ip:
+            print(f"LAN Share Addr  : http://{lan_ip}:{bound_port} (multi-user: set client proxy to {lan_ip}:{bound_port})")
     print(f"OpenSSL Backend : {openssl_mode}")
     if enable_https_cache and server.sync.policy_obj is not None:
         print(f"HTTPS Targets   : {', '.join(server.sync.policy_obj.domains.targets)}")
@@ -2245,6 +3672,18 @@ def main() -> None:
     else:
         print("HTTPS Targets   : DISABLED (all HTTPS traffic uses blind CONNECT tunnel)")
 
+    if args.no_swr:
+        swr_label = "OFF (strict sync-304)"
+    elif args.swr_window > 0:
+        swr_label = f"ON(grace {args.swr_window:.0f}s, static freshness-vs-latency tradeoff)"
+    else:
+        swr_label = "ON(origin-header-only)"
+    print(
+        f"Perf Features   : SWR={swr_label}"
+        f" | Coalesce={'ON' if not args.no_coalesce else 'OFF'}"
+        f" | Pool={'ON' if not args.no_upstream_pool else 'OFF'}"
+        f" | Prewarm={'ON' if (enable_https_cache and not args.no_prewarm) else 'OFF'}"
+    )
     solar_model = os.environ.get("UPSTAGE_MODEL") or "solar-pro4"
     if os.environ.get("UPSTAGE_API_KEY"):
         print(f"Solar Agent     : ENABLED (model: {solar_model})")
@@ -2263,6 +3702,7 @@ def main() -> None:
 
     control_server = ControlServer(server)
     control_port = control_server.start()
+    server.control_port = control_port
     control_proc = None
     if os.name == "nt" and not args.quiet and not args.no_control_console:
         try:
@@ -2277,8 +3717,11 @@ def main() -> None:
                     str(control_port),
                 ]
             )
+            control_env = os.environ.copy()
+            control_env["LRUPROXY_CONTROL_TOKEN"] = control_server.auth_token
             control_proc = subprocess.Popen(
                 control_cmd,
+                env=control_env,
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
             print(f"Control Console : launched in new terminal window (RPC port {control_port})")
@@ -2288,10 +3731,11 @@ def main() -> None:
     browser_proc = None
     browser_profile_dir = None
     browser_name = selected_browser["name"] if selected_browser else "Browser"
+    browser_proxy_host = _browser_connect_host(args.host)
     if selected_browser is not None:
         browser_path, browser_proc, browser_profile_dir = launch_browser(
             selected_browser,
-            args.host,
+            browser_proxy_host,
             bound_port,
             start_url,
             disable_browser_cache=not args.keep_browser_cache,
@@ -2319,16 +3763,29 @@ def main() -> None:
             tuning_agent.stop()
         control_server.stop()
         if control_proc is not None and control_proc.poll() is None:
+            # PyInstaller --onefile 자식 EXE가 %TEMP%\_MEI* 임시 폴더를 정상 정리하도록
+            # ControlServer 종료(EOF)에 따른 자발적 종료를 먼저 대기합니다.
             try:
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(control_proc.pid)],
-                        capture_output=True,
-                    )
-                else:
-                    control_proc.terminate()
-            except OSError:
+                control_proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
                 pass
+            if control_proc.poll() is None:
+                try:
+                    control_proc.terminate()
+                    control_proc.wait(timeout=0.8)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            if control_proc.poll() is None:
+                try:
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(control_proc.pid)],
+                            capture_output=True,
+                        )
+                    else:
+                        control_proc.kill()
+                except OSError:
+                    pass
         server.stop()
         if not args.quiet and bool(sys.stdout and sys.stdout.isatty()):
             _clear_console_screen()

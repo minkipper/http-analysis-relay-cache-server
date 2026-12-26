@@ -62,9 +62,24 @@ class _Node:
         "expires_at",
         "etag",
         "last_modified",
+        "swr",
+        "must_revalidate",
+        "initial_age",
+        "expired_counted",
+        "head_end",
     )
 
-    def __init__(self, key=None, value=b"", ttl=None, etag=None, last_modified=None):
+    def __init__(
+        self,
+        key=None,
+        value=b"",
+        ttl=None,
+        etag=None,
+        last_modified=None,
+        swr=None,
+        must_revalidate=False,
+        initial_age=0,
+    ):
         self.key = key
         self.value = value
         self.size = len(value)
@@ -75,6 +90,11 @@ class _Node:
         self.expires_at = (now + max(0.0, float(ttl))) if ttl is not None else None
         self.etag = etag
         self.last_modified = last_modified
+        self.swr = max(0.0, float(swr)) if swr is not None else None
+        self.must_revalidate = bool(must_revalidate)
+        self.initial_age = max(0, int(initial_age or 0))
+        self.expired_counted = False
+        self.head_end = value.find(b"\r\n\r\n") if value else -1
 
 
 class LRUCache:
@@ -150,11 +170,11 @@ class LRUCache:
 
     def get_entry(self, key):
         """
-        TTL(Freshness) 및 조건부 재검증(ETag/Last-Modified)을 위한 상태 포함 조회.
+        TTL(Freshness), SWR(RFC 5861) 및 조건부 재검증(ETag/Last-Modified)을 위한 상태 포함 조회.
 
         반환값: (status, value, meta)
-          - ("FRESH", bytes, {"age", "etag", "last_modified"}): 유효 캐시 적중
-          - ("STALE", bytes, {"age", "etag", "last_modified"}): TTL 만료 + 검증자 보유 (304 재검증 대상)
+          - ("FRESH", bytes, {"age", "etag", "last_modified", "swr", "must_revalidate", "stale_for"}): 유효 캐시 적중
+          - ("STALE", bytes, {"age", "etag", "last_modified", "swr", "must_revalidate", "stale_for"}): TTL 만료 + 검증자 보유 (SWR 또는 304 재검증 대상)
           - ("MISS",  None,  None): 캐시 없음 또는 검증자 없는 TTL 만료
         """
         node = self._map.get(key)
@@ -163,15 +183,25 @@ class LRUCache:
             return "MISS", None, None
 
         now = time.monotonic()
-        age = max(0, int(now - node.stored_at))
+        resident_age = max(0, int(now - node.stored_at))
+        age = node.initial_age + resident_age
+        stale_for = max(0.0, now - node.expires_at) if node.expires_at is not None else 0.0
         meta = {
             "age": age,
+            "initial_age": node.initial_age,
+            "resident_age": resident_age,
             "etag": node.etag,
             "last_modified": node.last_modified,
+            "swr": node.swr,
+            "must_revalidate": node.must_revalidate,
+            "stale_for": stale_for,
+            "head_end": node.head_end,
         }
         if node.expires_at is not None and now >= node.expires_at:
-            self._expired += 1
-            if node.etag or node.last_modified:
+            if not node.expired_counted:
+                self._expired += 1
+                node.expired_counted = True
+            if node.etag or node.last_modified or (node.swr is not None and stale_for <= node.swr):
                 return "STALE", node.value, meta
             self._remove(node)
             self._misses += 1
@@ -182,6 +212,16 @@ class LRUCache:
         self._hits += 1
         return "FRESH", node.value, meta
 
+    def touch_hit(self, key):
+        """SWR 등으로 STALE 항목을 즉시 제공했을 때 MRU 위치와 hits 통계를 갱신."""
+        node = self._map.get(key)
+        if node is None:
+            return False
+        self._unlink(node)
+        self._push_front(node)
+        self._hits += 1
+        return True
+
     def delete(self, key):
         """지정한 키가 캐시에 있으면 제거하고 True, 없으면 False."""
         node = self._map.get(key)
@@ -190,7 +230,17 @@ class LRUCache:
         self._remove(node)
         return True
 
-    def put(self, key, value, ttl=None, etag=None, last_modified=None):
+    def put(
+        self,
+        key,
+        value,
+        ttl=None,
+        etag=None,
+        last_modified=None,
+        swr=None,
+        must_revalidate=False,
+        initial_age=0,
+    ):
         """
         응답을 저장. 저장했으면 True, max_item_bytes 보다 커서 거부했으면 False.
         같은 키가 이미 있으면 새 응답으로 교체합니다. 새 응답이 너무 커서 거부될 때도
@@ -203,7 +253,16 @@ class LRUCache:
             self._rejected += 1
             return False
 
-        node = _Node(key, value, ttl=ttl, etag=etag, last_modified=last_modified)
+        node = _Node(
+            key,
+            value,
+            ttl=ttl,
+            etag=etag,
+            last_modified=last_modified,
+            swr=swr,
+            must_revalidate=must_revalidate,
+            initial_age=initial_age,
+        )
         self._map[key] = node
         self._push_front(node)
         self._bytes += node.size
@@ -284,6 +343,37 @@ def key_from_url(url):
 # ==============================================================================
 # 캐시 정책
 # ==============================================================================
+def _is_complete_chunked_body(body: bytes) -> bool:
+    """chunked 본문이 0-크기 종료 청크 및 선택적 트레일러까지 완전한지 검증."""
+    pos = 0
+    end = len(body)
+    while True:
+        crlf = body.find(b"\r\n", pos)
+        if crlf == -1:
+            return False
+        size_token = body[pos:crlf].split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(size_token, 16)
+        except ValueError:
+            return False
+        if chunk_size < 0:
+            return False
+        pos = crlf + 2
+        if chunk_size == 0:
+            while True:
+                t_crlf = body.find(b"\r\n", pos)
+                if t_crlf == -1:
+                    return False
+                if t_crlf == pos:
+                    return (t_crlf + 2) == end
+                pos = t_crlf + 2
+        if pos + chunk_size + 2 > end:
+            return False
+        if body[pos + chunk_size : pos + chunk_size + 2] != b"\r\n":
+            return False
+        pos += chunk_size + 2
+
+
 def is_cacheable(method, response):
     """
     저장해도 되는 응답인지 판단.
@@ -322,7 +412,7 @@ def is_cacheable(method, response):
             chunked = True
 
     if chunked:
-        return response.endswith(b"0\r\n\r\n")
+        return _is_complete_chunked_body(response[end + 4:])
     if content_length is not None:
         return body_len == content_length
     return True  # 길이 정보가 없으면 EOF 가 곧 끝 (A 가 Connection: close 를 붙임)
