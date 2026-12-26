@@ -1,0 +1,6 @@
+# Proxy output, 2026-12-26: --mitm www.haskell.org --allow-html, five curl requests (the last one with a Cookie header)
+[HTTPS MISS] GET https://www.haskell.org/ (1426.37 ms | ok:html_mime:text/html)
+[HTTPS HIT ] GET https://www.haskell.org/ (0.38 ms)
+[HTTPS MISS] GET https://www.haskell.org/css/fonts.css (238.59 ms | ok:static_mime:text/css)
+[HTTPS HIT ] GET https://www.haskell.org/css/fonts.css (0.19 ms)
+[HTTPS STRM] GET https://www.haskell.org/ (300.09 ms | deny:request_cookie:streamed)

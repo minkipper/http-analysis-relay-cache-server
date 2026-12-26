@@ -85,6 +85,7 @@ cp .env.example src/.env
 | `src/integrated_https_proxy.py` | 전체를 합친 서버와 실행 옵션 |
 | `bench/` | 측정과 그래프 스크립트 |
 | `data/measurements/` | 측정 원자료 |
+| `data/demo/` | 소개 영상에 쓴 실제 프록시 로그와 화면 녹화의 시간 기록 |
 | `docs/최종_보고서.md` | 최종 보고서 |
 
 이 표에 없는 파일은 이전 단계의 기록이며, 현재 결과의 근거로 쓰지 않습니다.
