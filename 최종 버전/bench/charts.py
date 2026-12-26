@@ -191,6 +191,18 @@ def crowd_figure():
                 series, [0, 10, 20, 30, 40, 50], [0, 100, 200, 300, 400], "동시 사용자 (명)", "응답시간 (ms)")
 
 
+def shared_cache_figure():
+    rows = newest("crowd_runs.csv")
+    users = sorted({int(row["users"]) for row in rows})
+    series = [(label, color, [(n, median(values(rows, "p50_ms", users=str(n), **where))) for n in users])
+              for label, color, where in [
+                  ("직접 접속", GRAY, {"condition": "direct"}),
+                  ("프록시, 이미 저장된 파일", BLUE, {"condition": "proxy_coalesce", "visit": "warm"})]]
+    line_figure("6_shared_cache.svg", "이미 저장된 파일은 50명이 몰려도 빠르게 돌려준다",
+                "같은 100KB 파일을 동시에 요청, 응답시간 중앙값의 5회 중앙값. 왕복 50ms, 공유 회선 100Mbps를 흉내 냄.",
+                series, [0, 10, 20, 30, 40, 50], [0, 100, 200, 300, 400], "동시 사용자 (명)", "응답시간 (ms)")
+
+
 def agent_figure():
     rows = newest("agent_runs.csv")
     names = {"after_rush": "붐볐다가 한산해짐", "downloads": "큰 파일 다운로드", "crawler": "절반이 일회성 요청",
@@ -216,4 +228,5 @@ if __name__ == "__main__":
     page_figure()
     load_figure()
     crowd_figure()
+    shared_cache_figure()
     agent_figure()

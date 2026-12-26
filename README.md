@@ -27,15 +27,6 @@ python3 "최종 버전/src/integrated_https_proxy.py" --self-test
 
 실행 방법, Solar 설정, 측정 재현은 [최종 버전/README.md](최종%20버전/README.md)를 보세요.
 
-## 팀원별 기여
-
-| 이름 (GitHub) | 맡은 부분 |
-|---|---|
-| Seccond | 소켓 중계와 CONNECT 터널(`proxy.py`), 사설 인증서(`pki.py`), 운영 중 캐시 조정 에이전트, 측정과 분석(`bench/`) |
-| 설건호 (skj6081-glitch) | HTTP 요청 해석과 차단(`http_parser.py`), 캐시 정책(`cache_policy.py`) |
-| 김태형 | LRU 캐시(`lru_cache.py`), HTTPS 세션 처리(`tls_session.py`) |
-| minkipper | 동시성 제어와 통계(`role_d_concurrency.py`), 통합 서버(`integrated_https_proxy.py`), 요청 병합과 연결 관리 |
-
 ## 저장소 구성
 
 | 위치 | 내용 |
