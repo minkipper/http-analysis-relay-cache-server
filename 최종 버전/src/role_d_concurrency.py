@@ -537,6 +537,39 @@ def _percentile(values: list, pct: float) -> float:
 MAX_LATENCY_SAMPLES = 10_000
 
 
+class RequestTracker:
+    """
+    캐시 용량이 충분한지 판단할 근거를 모읍니다. 모든 메서드는 cache_lock 안에서 호출됩니다.
+    - refetched: 저장했다가 밀려난 뒤 다시 가져온 횟수 (용량이 충분했다면 적중했을 요청)
+    - distinct_bytes: 이번 구간에 쓰인 서로 다른 응답의 크기 합 (모두 담는 데 필요한 용량)
+    """
+
+    MAX_KEYS = 50_000  # shortcut: later keys are ignored, raise if one window sees more URLs
+
+    def __init__(self):
+        self._seen = set()
+        self.reset()
+
+    def reset(self) -> None:
+        self.refetched = 0
+        self._window = {}
+
+    def touch(self, key: str, size: int) -> None:
+        if key in self._window or len(self._window) < self.MAX_KEYS:
+            self._window[key] = size
+
+    def store(self, key: str, size: int, already_cached: bool) -> None:
+        if key in self._seen:
+            self.refetched += not already_cached
+        elif len(self._seen) < self.MAX_KEYS:
+            self._seen.add(key)
+        self.touch(key, size)
+
+    @property
+    def distinct_bytes(self) -> int:
+        return sum(self._window.values())
+
+
 class ThreadSafeSynchronizer:
     """
     다수의 스레드가 동시에 역할 C의 LRUCache 및 통계 지표에 접근할 때
@@ -552,6 +585,7 @@ class ThreadSafeSynchronizer:
         if max_latency_samples <= 0:
             raise ValueError("max_latency_samples must be positive")
         self.cache_engine = cache_engine
+        self.tracker = None  # CacheTuningAgent가 붙을 때만 켜짐
         self.max_latency_samples = max_latency_samples
         self.cache_lock = threading.Lock()
         self.stats_lock = threading.Lock()
@@ -601,13 +635,19 @@ class ThreadSafeSynchronizer:
         단순 읽기가 아닌 쓰기 연산입니다. 따라서 반드시 뮤텍스 Lock으로 보호하여 조회합니다.
         """
         with self._timed_cache_lock():
-            return self.cache_engine.get(cache_key)
+            value = self.cache_engine.get(cache_key)
+            if self.tracker is not None and value is not None:
+                self.tracker.touch(cache_key, len(value))
+            return value
 
     def safe_cache_get_entry(self, cache_key: str):
         """TTL 만료 및 조건부 재검증(FRESH/STALE/MISS)을 지원하는 스레드 안전 캐시 조회"""
         with self._timed_cache_lock():
             if hasattr(self.cache_engine, "get_entry"):
-                return self.cache_engine.get_entry(cache_key)
+                entry = self.cache_engine.get_entry(cache_key)
+                if self.tracker is not None and entry[1] is not None:
+                    self.tracker.touch(cache_key, len(entry[1]))
+                return entry
             val = self.cache_engine.get(cache_key)
             if val is not None:
                 return "FRESH", val, {"age": 0, "etag": None, "last_modified": None}
@@ -626,6 +666,9 @@ class ThreadSafeSynchronizer:
     ) -> bool:
         """뮤텍스 Lock으로 보호된 상태에서 LRU 캐시 삽입 및 바이트 기반 퇴출(Eviction)"""
         with self._timed_cache_lock():
+            if self.tracker is not None:
+                cached = cache_key in getattr(self.cache_engine, "_map", ())
+                self.tracker.store(cache_key, len(response_bytes), cached)
             if (
                 ttl is None
                 and etag is None
@@ -2207,7 +2250,7 @@ class CacheTuningAgent(SolarProxyAgent):
 
     구간 측정 -> 결정(Solar, 키가 없으면 고정 규칙) -> 적용 -> 예열 구간 1회 건너뜀 -> 재측정
     -> 적중률이 margin_pct 넘게 떨어졌으면 이전 설정으로 되돌림.
-    되돌리기와 용량 한계는 LLM이 아니라 코드가 강제합니다.
+    LLM은 방향을 판단하고, 되돌리기와 한 번에 바꿀 수 있는 폭(_allowed)은 코드가 강제합니다.
     """
 
     TOOLS = [
@@ -2216,8 +2259,12 @@ class CacheTuningAgent(SolarProxyAgent):
             "function": {
                 "name": "get_window_metrics",
                 "description": (
-                    "직전 측정 구간의 적중률(정책상 비캐시 응답 제외), 축출 수, 크기 초과로 저장이 거부된 수, "
-                    "현재 캐시 설정과 허용 범위, 최근 조정 이력을 조회합니다."
+                    "최근 측정 구간들의 적중률(정책상 비캐시 응답 제외), evictions(전체 용량이 모자라 밀려난 수), "
+                    "refetched_after_eviction(밀려난 뒤 다시 요청된 수, 용량이 충분했다면 적중했을 요청), "
+                    "distinct_bytes(그 구간에 쓰인 서로 다른 응답의 크기 합, 모두 담으려면 "
+                    "20% 정도 여유를 더한 용량이 필요), "
+                    "rejected_oversize(항목 상한보다 커서 저장하지 못한 수), 현재 설정과 사용량, 이번에 바꿀 수 있는 범위(allowed), "
+                    "최근 변경과 그 전후 적중률을 조회합니다. 구간은 오래된 것부터 나열됩니다."
                 ),
                 "parameters": {"type": "object", "properties": {}, "required": []},
             },
@@ -2241,10 +2288,12 @@ class CacheTuningAgent(SolarProxyAgent):
     ]
 
     GOAL = (
-        "너는 지금 운영 중인 프록시의 캐시를 관리하고 있어. get_window_metrics로 직전 구간을 확인하고, "
-        "적중률을 높일 수 있다고 판단될 때만 update_cache_policy를 한 번 호출해. "
-        "변경 효과는 이후 구간에서 다시 측정되고, 적중률이 떨어지면 자동으로 이전 설정으로 되돌아가. "
-        "메모리도 비용이므로 근거가 없으면 변경하지 마. 마지막에 판단 이유를 한 문장으로 답해."
+        "너는 지금 운영 중인 프록시의 캐시를 관리하고 있어. 목표는 적은 메모리로 적중률을 높이는 거야. "
+        "먼저 get_window_metrics로 최근 구간들을 확인해. 설정 때문에 적중률이 낮을 가능성이 있으면 "
+        "update_cache_policy를 한 번 호출해서 시험해 봐. 변경 효과는 이후 구간에서 다시 측정되고, 적중률이 "
+        "떨어지면 자동으로 되돌아가므로 확신이 없어도 시험할 수 있어. 앞선 변경이 적중률을 높이지 못했다면 "
+        "같은 방향으로 계속 키우지 말고, 필요 없는 메모리는 줄여. 바꿀 이유가 없으면 그대로 둬. "
+        "마지막에 판단 이유를 한 문장으로 답해."
     )
 
     def __init__(
@@ -2269,8 +2318,10 @@ class CacheTuningAgent(SolarProxyAgent):
         self._stop_event = threading.Event()
         self._thread = None
         self._window = None
+        self._recent_windows = deque(maxlen=5)
         self._pending = None  # 평가를 기다리는 변경: {"before", "after", "hit_ratio_pct", "settled"}
         self._last_rolled_back = None
+        server.sync.tracker = RequestTracker()
         self._baseline = self._counters()
 
     # ---------- 측정 ----------
@@ -2294,6 +2345,9 @@ class CacheTuningAgent(SolarProxyAgent):
         now = self._counters()
         window = {key: max(0, now[key] - self._baseline[key]) for key in now}
         window["requests"] = window["hits"] + window["misses"]
+        with self.server.sync.cache_lock:
+            window["refetched_after_eviction"] = self.server.sync.tracker.refetched
+            window["distinct_bytes"] = self.server.sync.tracker.distinct_bytes
         window["hit_ratio_pct"] = (
             round(window["hits"] / window["requests"] * 100, 2) if window["requests"] else 0.0
         )
@@ -2303,11 +2357,16 @@ class CacheTuningAgent(SolarProxyAgent):
     def dispatch_tool(self, name: str, arguments: dict = None) -> dict:
         if name == "get_window_metrics":
             return {
-                "window": self._window,
+                "recent_windows": list(self._recent_windows),
                 "config": self._config(),
                 "bytes_used": self.server.sync.safe_cache_stats()["bytes_used"],
-                "allowed_max_bytes": [self.min_bytes, self.max_bytes_cap],
-                "recent_history": list(self.history)[-5:],
+                **self._allowed(),
+                # Earlier "keep" explanations are left out: the model tends to repeat them.
+                "recent_changes": [
+                    {key: entry[key] for key in entry if key not in ("time", "decider", "window")}
+                    for entry in self.history
+                    if entry["action"] not in ("keep", "error")
+                ][-5:],
             }
         if name == "update_cache_policy":
             try:
@@ -2315,6 +2374,19 @@ class CacheTuningAgent(SolarProxyAgent):
             except (TypeError, ValueError, OverflowError) as exc:
                 return {"error": f"Invalid arguments: {exc}"}
         return {"error": f"Unknown tool: {name}"}
+
+    def _allowed(self) -> dict:
+        """이번 구간의 지표가 뒷받침하는 변경 범위 [최소, 최대]. 모든 결정 방식에 똑같이 적용됩니다."""
+        config, window = self._config(), self._window
+        low = high = config["max_bytes"]
+        if window["refetched_after_eviction"] > 0:  # 용량이 더 있었다면 적중했을 요청이 있을 때만 확대
+            high = min(low * 2, self.max_bytes_cap)
+        if window["rejected_oversize"] == 0:  # 최근에 실제로 쓰인 양 + 20% 아래로는 축소하지 않음
+            used = max(entry["distinct_bytes"] for entry in self._recent_windows)
+            low = min(low, max(self.min_bytes, int(used * 1.2)))
+        item = config["max_item_bytes"]
+        item_high = min(item * 2, high) if window["rejected_oversize"] > 0 else item
+        return {"allowed_max_bytes": [low, high], "allowed_max_item_bytes": [item, max(item, item_high)]}
 
     def _apply(self, args: dict) -> dict:
         if self._stop_event.is_set():
@@ -2327,10 +2399,12 @@ class CacheTuningAgent(SolarProxyAgent):
         item = before["max_item_bytes"] if args.get("max_item_bytes") is None else int(args["max_item_bytes"])
         if max_bytes <= 0 or item <= 0:
             raise ValueError("sizes must be positive")
-        max_bytes = min(max(max_bytes, self.min_bytes), self.max_bytes_cap)
+        allowed = self._allowed()
+        max_bytes = min(max(max_bytes, allowed["allowed_max_bytes"][0]), allowed["allowed_max_bytes"][1])
+        item = min(max(item, allowed["allowed_max_item_bytes"][0]), allowed["allowed_max_item_bytes"][1])
         after = {"max_bytes": max_bytes, "max_item_bytes": min(item, max_bytes)}
         if after == before:
-            return {"error": "No change from the current config", "config": before}
+            return {"error": "No change from the current config", "config": before, **allowed}
         if after == self._last_rolled_back:
             return {"error": "This config was just rolled back because it lowered the hit ratio"}
 
@@ -2349,8 +2423,8 @@ class CacheTuningAgent(SolarProxyAgent):
         window, config = self._window, self._config()
         if window["rejected_oversize"] > 0 and config["max_item_bytes"] < config["max_bytes"]:
             self._apply({"max_item_bytes": config["max_item_bytes"] * 2, "reason": "크기 초과 거부 발생"})
-        elif window["evictions"] > window["hits"]:
-            self._apply({"max_bytes": config["max_bytes"] * 2, "reason": "축출이 적중보다 많음"})
+        elif window["refetched_after_eviction"] > window["requests"] * 0.05:
+            self._apply({"max_bytes": config["max_bytes"] * 2, "reason": "밀려난 응답이 5% 넘게 다시 요청됨"})
 
     def _judge(self) -> None:
         """조정 전후 적중률을 비교해 유지하거나 되돌립니다."""
@@ -2371,6 +2445,7 @@ class CacheTuningAgent(SolarProxyAgent):
         if window["requests"] < self.min_requests:
             return
         self._window = window
+        self._recent_windows.append({**window, "max_bytes": self._config()["max_bytes"]})
         if self._pending is not None:
             if self._pending["settled"]:
                 self._judge()
@@ -2387,6 +2462,8 @@ class CacheTuningAgent(SolarProxyAgent):
         else:
             self._decide_by_rule()
         self._baseline = self._counters()
+        with self.server.sync.cache_lock:
+            self.server.sync.tracker.reset()
 
     def _record(self, action: str, reason: str = None, **detail) -> None:
         entry = {

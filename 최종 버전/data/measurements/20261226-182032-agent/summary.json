@@ -1,0 +1,1259 @@
+{
+  "environment": {
+    "finished": "2026-12-26T18:28:32+0900",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "python": "3.12.16",
+    "model": "solar-pro4",
+    "git_commit": "965be67d524791b670c6c3f1d0c8d923db04a896",
+    "source_sha256": "b6dd77c7c0d8bbbeb7f0908db8daaef43e433c4573d80a85620d3befcf433b60"
+  },
+  "settings": {
+    "reps": 5,
+    "parallel": 8,
+    "group": null
+  },
+  "scenarios": {
+    "popular": {
+      "group": "development",
+      "traffic": "Many pages of different sizes, some much more popular than others (about 9 MB)."
+    },
+    "one_time": {
+      "group": "development",
+      "traffic": "Every URL is requested once: no cache size can help."
+    },
+    "big_files": {
+      "group": "development",
+      "traffic": "Small pages plus a few popular files that are larger than the per-item limit."
+    },
+    "shift": {
+      "group": "development",
+      "traffic": "A small set of pages, then a different and larger set from window 6 on."
+    },
+    "oversized": {
+      "group": "development",
+      "traffic": "A small set of pages in a cache that is far larger than needed."
+    },
+    "news": {
+      "group": "unseen",
+      "traffic": "Popularity drifts: every window 20 old pages leave and 20 new ones appear."
+    },
+    "crawler": {
+      "group": "unseen",
+      "traffic": "Half of the requests are a crawler's one-time URLs, half are popular pages."
+    },
+    "downloads": {
+      "group": "unseen",
+      "traffic": "Popular 900 KB downloads among small pages."
+    },
+    "after_rush": {
+      "group": "unseen",
+      "traffic": "A busy period with many pages (windows 1-5), then a quiet one with few."
+    },
+    "loop": {
+      "group": "unseen",
+      "traffic": "The same 120 files in the same order, over and over: the worst case for LRU."
+    }
+  },
+  "agent": [
+    {
+      "scenario": "after_rush",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 67.5,
+        "min": 66.96,
+        "max": 69.67
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "after_rush",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 78.25,
+        "min": 77.04,
+        "max": 79.58
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 6.5,
+        "min": 6.5,
+        "max": 6.5
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "after_rush",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 78.25,
+        "min": 77.04,
+        "max": 79.58
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 5.01,
+        "min": 4.28,
+        "max": 6.5
+      },
+      "final_cache_mb": {
+        "median": 1.13,
+        "min": 1.13,
+        "max": 4.56
+      },
+      "changes": {
+        "median": 4,
+        "min": 3,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "big_files",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 81.08,
+        "min": 80.04,
+        "max": 81.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 82.83,
+        "min": 81.83,
+        "max": 83.5
+      },
+      "avg_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "big_files",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 92.58,
+        "min": 92.04,
+        "max": 93.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "big_files",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 92.42,
+        "min": 92.04,
+        "max": 93.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 99.33,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 7.25,
+        "min": 7.07,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 5.75,
+        "min": 4.88,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 2,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "crawler",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 30.71,
+        "min": 30.17,
+        "max": 32.33
+      },
+      "last3_hit_ratio_pct": {
+        "median": 31.67,
+        "min": 29.0,
+        "max": 33.5
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "crawler",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 39.79,
+        "min": 39.21,
+        "max": 40.67
+      },
+      "last3_hit_ratio_pct": {
+        "median": 46.0,
+        "min": 44.5,
+        "max": 48.17
+      },
+      "avg_cache_mb": {
+        "median": 8.0,
+        "min": 6.0,
+        "max": 8.67
+      },
+      "final_cache_mb": {
+        "median": 16.0,
+        "min": 16.0,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 3,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "crawler",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 40.25,
+        "min": 39.33,
+        "max": 41.92
+      },
+      "last3_hit_ratio_pct": {
+        "median": 46.33,
+        "min": 41.0,
+        "max": 47.5
+      },
+      "avg_cache_mb": {
+        "median": 8.5,
+        "min": 5.87,
+        "max": 10.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 4.25,
+        "max": 32.0
+      },
+      "changes": {
+        "median": 4,
+        "min": 3,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "downloads",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 79.04,
+        "min": 78.08,
+        "max": 80.08
+      },
+      "last3_hit_ratio_pct": {
+        "median": 79.33,
+        "min": 78.83,
+        "max": 81.83
+      },
+      "avg_cache_mb": {
+        "median": 16.0,
+        "min": 16.0,
+        "max": 16.0
+      },
+      "final_cache_mb": {
+        "median": 16.0,
+        "min": 16.0,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "downloads",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 91.96,
+        "min": 91.17,
+        "max": 92.12
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 16.0,
+        "min": 16.0,
+        "max": 16.0
+      },
+      "final_cache_mb": {
+        "median": 16.0,
+        "min": 16.0,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "downloads",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 91.38,
+        "min": 89.88,
+        "max": 92.12
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 15.59,
+        "min": 14.36,
+        "max": 16.0
+      },
+      "final_cache_mb": {
+        "median": 11.08,
+        "min": 11.04,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 2,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "loop",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 1.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "final_cache_mb": {
+        "median": 1.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "loop",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 64.46,
+        "min": 64.46,
+        "max": 64.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 3.25,
+        "min": 3.25,
+        "max": 3.25
+      },
+      "final_cache_mb": {
+        "median": 4.0,
+        "min": 4.0,
+        "max": 4.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "loop",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 64.46,
+        "min": 64.46,
+        "max": 64.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 3.25,
+        "min": 3.25,
+        "max": 3.25
+      },
+      "final_cache_mb": {
+        "median": 4.0,
+        "min": 4.0,
+        "max": 4.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "news",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 60.88,
+        "min": 60.08,
+        "max": 61.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 61.0,
+        "min": 60.83,
+        "max": 61.67
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "news",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 60.88,
+        "min": 60.08,
+        "max": 61.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 61.0,
+        "min": 60.83,
+        "max": 61.67
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "news",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 61.38,
+        "min": 60.42,
+        "max": 61.75
+      },
+      "last3_hit_ratio_pct": {
+        "median": 61.33,
+        "min": 61.0,
+        "max": 62.0
+      },
+      "avg_cache_mb": {
+        "median": 3.18,
+        "min": 2.33,
+        "max": 3.35
+      },
+      "final_cache_mb": {
+        "median": 2.75,
+        "min": 2.0,
+        "max": 2.88
+      },
+      "changes": {
+        "median": 2,
+        "min": 1,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "final_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "final_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 12.04,
+        "min": 6.81,
+        "max": 17.27
+      },
+      "final_cache_mb": {
+        "median": 1.67,
+        "min": 1.61,
+        "max": 1.7
+      },
+      "changes": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 66.17,
+        "min": 64.42,
+        "max": 67.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 67.83,
+        "min": 64.17,
+        "max": 68.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 81.79,
+        "min": 80.42,
+        "max": 82.88
+      },
+      "last3_hit_ratio_pct": {
+        "median": 93.17,
+        "min": 91.17,
+        "max": 93.5
+      },
+      "avg_cache_mb": {
+        "median": 6.0,
+        "min": 5.5,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 77.54,
+        "min": 73.33,
+        "max": 79.75
+      },
+      "last3_hit_ratio_pct": {
+        "median": 80.83,
+        "min": 74.67,
+        "max": 86.5
+      },
+      "avg_cache_mb": {
+        "median": 3.98,
+        "min": 3.43,
+        "max": 5.33
+      },
+      "final_cache_mb": {
+        "median": 5.0,
+        "min": 4.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 3,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 1,
+        "min": 0,
+        "max": 2
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 58.04,
+        "min": 57.54,
+        "max": 58.67
+      },
+      "last3_hit_ratio_pct": {
+        "median": 34.17,
+        "min": 33.33,
+        "max": 35.17
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 78.21,
+        "min": 73.33,
+        "max": 78.96
+      },
+      "last3_hit_ratio_pct": {
+        "median": 87.67,
+        "min": 76.5,
+        "max": 87.83
+      },
+      "avg_cache_mb": {
+        "median": 4.0,
+        "min": 3.5,
+        "max": 4.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 67.46,
+        "min": 65.42,
+        "max": 76.17
+      },
+      "last3_hit_ratio_pct": {
+        "median": 66.17,
+        "min": 53.83,
+        "max": 83.83
+      },
+      "avg_cache_mb": {
+        "median": 2.62,
+        "min": 2.28,
+        "max": 3.45
+      },
+      "final_cache_mb": {
+        "median": 6.35,
+        "min": 3.91,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 3,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 1
+      }
+    }
+  ]
+}

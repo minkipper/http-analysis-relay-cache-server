@@ -1,0 +1,623 @@
+{
+  "environment": {
+    "finished": "2026-12-26T18:14:55+0900",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "python": "3.12.16",
+    "model": "solar-pro4",
+    "git_commit": "965be67d524791b670c6c3f1d0c8d923db04a896",
+    "source_sha256": "5f9a2fcc650075dafc9a12bec44c8de025d5b87943c13cd028eb189c9736d9f1"
+  },
+  "settings": {
+    "reps": 5,
+    "parallel": 6
+  },
+  "scenarios": {
+    "popular": "Many pages of different sizes, some much more popular than others (about 9 MB).",
+    "one_time": "Every URL is requested once: no cache size can help.",
+    "big_files": "Small pages plus a few popular files that are larger than the per-item limit.",
+    "shift": "A small set of pages, then a different and larger set from window 6 on.",
+    "oversized": "A small set of pages in a cache that is far larger than needed."
+  },
+  "agent": [
+    {
+      "scenario": "big_files",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 81.08,
+        "min": 80.04,
+        "max": 81.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 82.83,
+        "min": 81.83,
+        "max": 83.5
+      },
+      "avg_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "big_files",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 92.58,
+        "min": 92.04,
+        "max": 93.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "big_files",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 80.04,
+        "min": 72.92,
+        "max": 90.96
+      },
+      "last3_hit_ratio_pct": {
+        "median": 81.83,
+        "min": 56.33,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 4.5,
+        "min": 1.58,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 1.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 2,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 1,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "one_time",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "last3_hit_ratio_pct": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "avg_cache_mb": {
+        "median": 107.33,
+        "min": 6.37,
+        "max": 171.08
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 5.0,
+        "max": 256.0
+      },
+      "changes": {
+        "median": 4,
+        "min": 3,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "final_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "final_cache_mb": {
+        "median": 64.0,
+        "min": 64.0,
+        "max": 64.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "oversized",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 97.5,
+        "min": 97.5,
+        "max": 97.5
+      },
+      "last3_hit_ratio_pct": {
+        "median": 100.0,
+        "min": 100.0,
+        "max": 100.0
+      },
+      "avg_cache_mb": {
+        "median": 28.33,
+        "min": 9.67,
+        "max": 176.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 1.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 66.17,
+        "min": 64.42,
+        "max": 67.46
+      },
+      "last3_hit_ratio_pct": {
+        "median": 67.83,
+        "min": 64.17,
+        "max": 68.0
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 81.79,
+        "min": 80.42,
+        "max": 82.88
+      },
+      "last3_hit_ratio_pct": {
+        "median": 93.17,
+        "min": 91.17,
+        "max": 93.5
+      },
+      "avg_cache_mb": {
+        "median": 6.0,
+        "min": 5.5,
+        "max": 8.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 16.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 3
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "popular",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 71.54,
+        "min": 70.88,
+        "max": 81.29
+      },
+      "last3_hit_ratio_pct": {
+        "median": 77.0,
+        "min": 73.33,
+        "max": 89.33
+      },
+      "avg_cache_mb": {
+        "median": 129.08,
+        "min": 2.5,
+        "max": 192.83
+      },
+      "final_cache_mb": {
+        "median": 256.0,
+        "min": 2.86,
+        "max": 256.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 2,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 1,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "fixed",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 58.04,
+        "min": 57.54,
+        "max": 58.67
+      },
+      "last3_hit_ratio_pct": {
+        "median": 34.17,
+        "min": 33.33,
+        "max": 35.17
+      },
+      "avg_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "final_cache_mb": {
+        "median": 2.0,
+        "min": 2.0,
+        "max": 2.0
+      },
+      "changes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "rule",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 78.21,
+        "min": 73.33,
+        "max": 78.96
+      },
+      "last3_hit_ratio_pct": {
+        "median": 87.67,
+        "min": 76.5,
+        "max": 87.83
+      },
+      "avg_cache_mb": {
+        "median": 4.0,
+        "min": 3.5,
+        "max": 4.0
+      },
+      "final_cache_mb": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0
+      },
+      "changes": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      },
+      "rollbacks": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "scenario": "shift",
+      "decider": "solar",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 64.46,
+        "min": 58.88,
+        "max": 75.79
+      },
+      "last3_hit_ratio_pct": {
+        "median": 63.0,
+        "min": 36.83,
+        "max": 83.33
+      },
+      "avg_cache_mb": {
+        "median": 2.79,
+        "min": 2.18,
+        "max": 150.33
+      },
+      "final_cache_mb": {
+        "median": 4.0,
+        "min": 2.5,
+        "max": 256.0
+      },
+      "changes": {
+        "median": 3,
+        "min": 2,
+        "max": 4
+      },
+      "rollbacks": {
+        "median": 1,
+        "min": 0,
+        "max": 1
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  ]
+}
