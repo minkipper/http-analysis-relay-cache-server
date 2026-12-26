@@ -1,0 +1,181 @@
+{
+  "environment": {
+    "started": "2026-12-26T17:48:15+0900",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "python": "3.12.16",
+    "git_commit": "c675e0ea4a2d6c16458691309031807126f553ae",
+    "source_sha256": "a8506021016ef321671ed673bf7d0bbef6999b73609b5538b59600b13b98eeea"
+  },
+  "settings": {
+    "what": "page",
+    "reps": 5,
+    "rates": [
+      100,
+      600,
+      800,
+      1200,
+      1600
+    ],
+    "duration": 5.0,
+    "clients": 400,
+    "objects": 200,
+    "size": 20000,
+    "rtt_ms": 50.0,
+    "url": null,
+    "page_assets": 204,
+    "page_size": 10000,
+    "page_rtt_ms": 341.0,
+    "users": [
+      1,
+      2,
+      5,
+      10,
+      30,
+      50
+    ],
+    "crowd_size": 100000,
+    "link_mbps": 100.0
+  },
+  "conditions": {
+    "direct": null,
+    "proxy_plain": [
+      "--no-cache",
+      "--no-upstream-pool"
+    ],
+    "proxy_pool": [
+      "--no-cache"
+    ],
+    "proxy_pool_cache": [],
+    "proxy_no_coalesce": [
+      "--no-coalesce"
+    ],
+    "proxy_coalesce": []
+  },
+  "page": [
+    {
+      "condition": "direct",
+      "visit": "-",
+      "reps": 5,
+      "load_s": {
+        "median": 12.787,
+        "min": 12.777,
+        "max": 12.902
+      },
+      "resources": {
+        "median": 205,
+        "min": 205,
+        "max": 205
+      },
+      "bytes": {
+        "median": 2045220,
+        "min": 2045220,
+        "max": 2045220
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_plain",
+      "visit": "-",
+      "reps": 5,
+      "load_s": {
+        "median": 24.091,
+        "min": 24.08,
+        "max": 24.188
+      },
+      "resources": {
+        "median": 205,
+        "min": 205,
+        "max": 205
+      },
+      "bytes": {
+        "median": 2045220,
+        "min": 2045220,
+        "max": 2045220
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_pool",
+      "visit": "-",
+      "reps": 5,
+      "load_s": {
+        "median": 12.824,
+        "min": 12.806,
+        "max": 12.927
+      },
+      "resources": {
+        "median": 205,
+        "min": 205,
+        "max": 205
+      },
+      "bytes": {
+        "median": 2045220,
+        "min": 2045220,
+        "max": 2045220
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_pool_cache",
+      "visit": "cold",
+      "reps": 5,
+      "load_s": {
+        "median": 12.822,
+        "min": 12.807,
+        "max": 12.932
+      },
+      "resources": {
+        "median": 205,
+        "min": 205,
+        "max": 205
+      },
+      "bytes": {
+        "median": 2045220,
+        "min": 2045220,
+        "max": 2045220
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_pool_cache",
+      "visit": "warm",
+      "reps": 5,
+      "load_s": {
+        "median": 0.043,
+        "min": 0.04,
+        "max": 0.045
+      },
+      "resources": {
+        "median": 205,
+        "min": 205,
+        "max": 205
+      },
+      "bytes": {
+        "median": 2045220,
+        "min": 2045220,
+        "max": 2045220
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  ]
+}

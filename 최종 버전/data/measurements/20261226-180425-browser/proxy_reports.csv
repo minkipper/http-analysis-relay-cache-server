@@ -1,0 +1,11 @@
+set,site,cache_hits,cache_misses,cache_uncacheable,hit_ratio_pct,errors,saved_bandwidth_bytes
+1,https://www.haskell.org/,90,34,4,72.58,0,2263170
+1,https://docs.python.org/3/,57,22,4,72.15,0,119653
+2,https://docs.python.org/3/,58,22,4,72.5,0,121133
+2,https://www.haskell.org/,90,34,4,72.58,0,2263170
+3,https://www.haskell.org/,90,34,4,72.58,0,2263170
+3,https://docs.python.org/3/,58,22,4,72.5,0,121133
+4,https://www.haskell.org/,90,34,4,72.58,0,2263170
+4,https://docs.python.org/3/,58,22,4,72.5,0,121132
+5,https://docs.python.org/3/,58,22,4,72.5,0,121132
+5,https://www.haskell.org/,89,34,4,72.36,0,2261481

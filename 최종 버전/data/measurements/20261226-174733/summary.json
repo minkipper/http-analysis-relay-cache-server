@@ -1,0 +1,836 @@
+{
+  "environment": {
+    "started": "2026-12-26T17:47:33+0900",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "python": "3.12.16",
+    "git_commit": "c675e0ea4a2d6c16458691309031807126f553ae",
+    "source_sha256": "a8506021016ef321671ed673bf7d0bbef6999b73609b5538b59600b13b98eeea"
+  },
+  "settings": {
+    "what": "crowd",
+    "reps": 5,
+    "rates": [
+      100,
+      600,
+      800,
+      1200,
+      1600
+    ],
+    "duration": 5.0,
+    "clients": 400,
+    "objects": 200,
+    "size": 20000,
+    "rtt_ms": 50.0,
+    "url": null,
+    "page_assets": 204,
+    "page_size": 10000,
+    "page_rtt_ms": 341.0,
+    "users": [
+      1,
+      2,
+      5,
+      10,
+      30,
+      50
+    ],
+    "crowd_size": 100000,
+    "link_mbps": 100.0
+  },
+  "conditions": {
+    "direct": null,
+    "proxy_plain": [
+      "--no-cache",
+      "--no-upstream-pool"
+    ],
+    "proxy_pool": [
+      "--no-cache"
+    ],
+    "proxy_pool_cache": [],
+    "proxy_no_coalesce": [
+      "--no-coalesce"
+    ],
+    "proxy_coalesce": []
+  },
+  "crowd": [
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 1,
+      "reps": 5,
+      "p50_ms": {
+        "median": 115.19,
+        "min": 110.19,
+        "max": 116.01
+      },
+      "p95_ms": {
+        "median": 115.19,
+        "min": 110.19,
+        "max": 116.01
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 2,
+      "reps": 5,
+      "p50_ms": {
+        "median": 120.93,
+        "min": 119.92,
+        "max": 121.04
+      },
+      "p95_ms": {
+        "median": 125.39,
+        "min": 124.3,
+        "max": 125.53
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 5,
+      "reps": 5,
+      "p50_ms": {
+        "median": 133.21,
+        "min": 131.34,
+        "max": 136.21
+      },
+      "p95_ms": {
+        "median": 150.85,
+        "min": 148.93,
+        "max": 154.27
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 5,
+        "min": 5,
+        "max": 5
+      }
+    },
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 10,
+      "reps": 5,
+      "p50_ms": {
+        "median": 159.93,
+        "min": 152.7,
+        "max": 161.3
+      },
+      "p95_ms": {
+        "median": 193.68,
+        "min": 191.68,
+        "max": 201.23
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 10,
+        "min": 10,
+        "max": 10
+      }
+    },
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 30,
+      "reps": 5,
+      "p50_ms": {
+        "median": 252.88,
+        "min": 242.19,
+        "max": 258.02
+      },
+      "p95_ms": {
+        "median": 379.76,
+        "min": 370.24,
+        "max": 384.12
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 30,
+        "min": 30,
+        "max": 30
+      }
+    },
+    {
+      "condition": "direct",
+      "visit": "-",
+      "users": 50,
+      "reps": 5,
+      "p50_ms": {
+        "median": 346.44,
+        "min": 342.73,
+        "max": 358.35
+      },
+      "p95_ms": {
+        "median": 563.02,
+        "min": 549.96,
+        "max": 573.33
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 50,
+        "min": 50,
+        "max": 50
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 1,
+      "reps": 5,
+      "p50_ms": {
+        "median": 120.02,
+        "min": 115.01,
+        "max": 120.26
+      },
+      "p95_ms": {
+        "median": 120.02,
+        "min": 115.01,
+        "max": 120.26
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 2,
+      "reps": 5,
+      "p50_ms": {
+        "median": 117.01,
+        "min": 115.5,
+        "max": 120.6
+      },
+      "p95_ms": {
+        "median": 117.04,
+        "min": 115.51,
+        "max": 120.64
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 5,
+      "reps": 5,
+      "p50_ms": {
+        "median": 121.52,
+        "min": 117.93,
+        "max": 121.78
+      },
+      "p95_ms": {
+        "median": 121.57,
+        "min": 118.03,
+        "max": 121.85
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 10,
+      "reps": 5,
+      "p50_ms": {
+        "median": 122.87,
+        "min": 119.57,
+        "max": 122.96
+      },
+      "p95_ms": {
+        "median": 123.0,
+        "min": 119.72,
+        "max": 123.21
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 30,
+      "reps": 5,
+      "p50_ms": {
+        "median": 125.58,
+        "min": 120.54,
+        "max": 126.93
+      },
+      "p95_ms": {
+        "median": 126.14,
+        "min": 121.13,
+        "max": 127.48
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "cold",
+      "users": 50,
+      "reps": 5,
+      "p50_ms": {
+        "median": 125.75,
+        "min": 121.57,
+        "max": 127.01
+      },
+      "p95_ms": {
+        "median": 126.61,
+        "min": 122.5,
+        "max": 128.12
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 1,
+      "reps": 5,
+      "p50_ms": {
+        "median": 0.54,
+        "min": 0.51,
+        "max": 0.61
+      },
+      "p95_ms": {
+        "median": 0.54,
+        "min": 0.51,
+        "max": 0.61
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 2,
+      "reps": 5,
+      "p50_ms": {
+        "median": 0.8,
+        "min": 0.71,
+        "max": 0.9
+      },
+      "p95_ms": {
+        "median": 0.88,
+        "min": 0.8,
+        "max": 0.94
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 5,
+      "reps": 5,
+      "p50_ms": {
+        "median": 1.31,
+        "min": 1.15,
+        "max": 1.32
+      },
+      "p95_ms": {
+        "median": 1.6,
+        "min": 1.54,
+        "max": 1.65
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 10,
+      "reps": 5,
+      "p50_ms": {
+        "median": 2.16,
+        "min": 1.75,
+        "max": 2.34
+      },
+      "p95_ms": {
+        "median": 2.67,
+        "min": 2.53,
+        "max": 2.84
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 30,
+      "reps": 5,
+      "p50_ms": {
+        "median": 4.43,
+        "min": 4.02,
+        "max": 5.47
+      },
+      "p95_ms": {
+        "median": 6.14,
+        "min": 6.01,
+        "max": 7.15
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_coalesce",
+      "visit": "warm",
+      "users": 50,
+      "reps": 5,
+      "p50_ms": {
+        "median": 6.02,
+        "min": 5.74,
+        "max": 6.43
+      },
+      "p95_ms": {
+        "median": 9.26,
+        "min": 8.88,
+        "max": 9.8
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 1,
+      "reps": 5,
+      "p50_ms": {
+        "median": 120.18,
+        "min": 120.01,
+        "max": 120.35
+      },
+      "p95_ms": {
+        "median": 120.18,
+        "min": 120.01,
+        "max": 120.35
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 1,
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 2,
+      "reps": 5,
+      "p50_ms": {
+        "median": 124.22,
+        "min": 120.42,
+        "max": 125.26
+      },
+      "p95_ms": {
+        "median": 128.17,
+        "min": 124.88,
+        "max": 129.73
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 2,
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 5,
+      "reps": 5,
+      "p50_ms": {
+        "median": 140.73,
+        "min": 136.58,
+        "max": 141.38
+      },
+      "p95_ms": {
+        "median": 156.48,
+        "min": 154.76,
+        "max": 159.43
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 5,
+        "min": 5,
+        "max": 5
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 10,
+      "reps": 5,
+      "p50_ms": {
+        "median": 166.91,
+        "min": 161.03,
+        "max": 176.73
+      },
+      "p95_ms": {
+        "median": 206.48,
+        "min": 201.83,
+        "max": 216.93
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 10,
+        "min": 10,
+        "max": 10
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 30,
+      "reps": 5,
+      "p50_ms": {
+        "median": 259.39,
+        "min": 256.58,
+        "max": 265.92
+      },
+      "p95_ms": {
+        "median": 385.96,
+        "min": 381.28,
+        "max": 392.94
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 30,
+        "min": 30,
+        "max": 30
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "cold",
+      "users": 50,
+      "reps": 5,
+      "p50_ms": {
+        "median": 352.35,
+        "min": 348.8,
+        "max": 356.23
+      },
+      "p95_ms": {
+        "median": 562.28,
+        "min": 559.01,
+        "max": 566.74
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 50,
+        "min": 50,
+        "max": 50
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 1,
+      "reps": 5,
+      "p50_ms": {
+        "median": 0.58,
+        "min": 0.51,
+        "max": 0.64
+      },
+      "p95_ms": {
+        "median": 0.58,
+        "min": 0.51,
+        "max": 0.64
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 2,
+      "reps": 5,
+      "p50_ms": {
+        "median": 0.86,
+        "min": 0.8,
+        "max": 0.99
+      },
+      "p95_ms": {
+        "median": 0.94,
+        "min": 0.85,
+        "max": 1.0
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 5,
+      "reps": 5,
+      "p50_ms": {
+        "median": 1.65,
+        "min": 1.54,
+        "max": 1.77
+      },
+      "p95_ms": {
+        "median": 2.08,
+        "min": 1.83,
+        "max": 2.22
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 10,
+      "reps": 5,
+      "p50_ms": {
+        "median": 2.55,
+        "min": 2.34,
+        "max": 2.79
+      },
+      "p95_ms": {
+        "median": 3.26,
+        "min": 3.22,
+        "max": 3.64
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 30,
+      "reps": 5,
+      "p50_ms": {
+        "median": 6.17,
+        "min": 5.45,
+        "max": 6.37
+      },
+      "p95_ms": {
+        "median": 9.12,
+        "min": 8.67,
+        "max": 9.44
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "condition": "proxy_no_coalesce",
+      "visit": "warm",
+      "users": 50,
+      "reps": 5,
+      "p50_ms": {
+        "median": 8.51,
+        "min": 7.84,
+        "max": 8.99
+      },
+      "p95_ms": {
+        "median": 13.47,
+        "min": 11.05,
+        "max": 13.84
+      },
+      "failed": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "origin_requests": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  ]
+}

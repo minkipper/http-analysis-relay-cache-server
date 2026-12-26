@@ -1,0 +1,228 @@
+{
+  "environment": {
+    "finished": "2026-12-26T18:06:33+0900",
+    "platform": "macOS-27.2-arm64-arm-64bit",
+    "python": "3.12.16",
+    "chrome": "Google Chrome 159.0.8154.113",
+    "git_commit": "c675e0ea4a2d6c16458691309031807126f553ae",
+    "source_sha256": "a8506021016ef321671ed673bf7d0bbef6999b73609b5538b59600b13b98eeea"
+  },
+  "settings": {
+    "url": [
+      "https://docs.python.org/3/",
+      "https://www.haskell.org/"
+    ],
+    "sets": 5,
+    "users": 4
+  },
+  "browser": [
+    {
+      "site": "https://docs.python.org/3/",
+      "condition": "direct",
+      "visitor": "first",
+      "reps": 5,
+      "load_ms": {
+        "median": 370.3,
+        "min": 330.8,
+        "max": 395.2
+      },
+      "ttfb_ms": {
+        "median": 128.6,
+        "min": 113.2,
+        "max": 199.4
+      },
+      "resources": {
+        "median": 19,
+        "min": 19,
+        "max": 19
+      }
+    },
+    {
+      "site": "https://docs.python.org/3/",
+      "condition": "direct",
+      "visitor": "later",
+      "reps": 15,
+      "load_ms": {
+        "median": 323.7,
+        "min": 297.2,
+        "max": 415.2
+      },
+      "ttfb_ms": {
+        "median": 129.5,
+        "min": 109.2,
+        "max": 166
+      },
+      "resources": {
+        "median": 19,
+        "min": 19,
+        "max": 20
+      }
+    },
+    {
+      "site": "https://docs.python.org/3/",
+      "condition": "proxy",
+      "visitor": "first",
+      "reps": 5,
+      "load_ms": {
+        "median": 443.7,
+        "min": 421.7,
+        "max": 483.5
+      },
+      "ttfb_ms": {
+        "median": 123.2,
+        "min": 119,
+        "max": 137.9
+      },
+      "resources": {
+        "median": 20,
+        "min": 20,
+        "max": 20
+      }
+    },
+    {
+      "site": "https://docs.python.org/3/",
+      "condition": "proxy",
+      "visitor": "later",
+      "reps": 15,
+      "load_ms": {
+        "median": 188.9,
+        "min": 164.4,
+        "max": 218.6
+      },
+      "ttfb_ms": {
+        "median": 1.3,
+        "min": 1,
+        "max": 1.9
+      },
+      "resources": {
+        "median": 20,
+        "min": 19,
+        "max": 20
+      }
+    },
+    {
+      "site": "https://www.haskell.org/",
+      "condition": "direct",
+      "visitor": "first",
+      "reps": 5,
+      "load_ms": {
+        "median": 2412.9,
+        "min": 2209,
+        "max": 2834.2
+      },
+      "ttfb_ms": {
+        "median": 864.1,
+        "min": 804.9,
+        "max": 1230.7
+      },
+      "resources": {
+        "median": 38,
+        "min": 38,
+        "max": 38
+      }
+    },
+    {
+      "site": "https://www.haskell.org/",
+      "condition": "direct",
+      "visitor": "later",
+      "reps": 15,
+      "load_ms": {
+        "median": 2563.5,
+        "min": 2259.3,
+        "max": 3537.5
+      },
+      "ttfb_ms": {
+        "median": 1059.9,
+        "min": 833.8,
+        "max": 1234.4
+      },
+      "resources": {
+        "median": 38,
+        "min": 38,
+        "max": 38
+      }
+    },
+    {
+      "site": "https://www.haskell.org/",
+      "condition": "proxy",
+      "visitor": "first",
+      "reps": 5,
+      "load_ms": {
+        "median": 4197.3,
+        "min": 3848.9,
+        "max": 4896.4
+      },
+      "ttfb_ms": {
+        "median": 957.6,
+        "min": 891.8,
+        "max": 1306.5
+      },
+      "resources": {
+        "median": 38,
+        "min": 38,
+        "max": 38
+      }
+    },
+    {
+      "site": "https://www.haskell.org/",
+      "condition": "proxy",
+      "visitor": "later",
+      "reps": 15,
+      "load_ms": {
+        "median": 800.3,
+        "min": 697.5,
+        "max": 924.7
+      },
+      "ttfb_ms": {
+        "median": 1.3,
+        "min": 1,
+        "max": 2.8
+      },
+      "resources": {
+        "median": 39,
+        "min": 38,
+        "max": 39
+      }
+    }
+  ],
+  "proxy": [
+    {
+      "site": "https://docs.python.org/3/",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 72.5,
+        "min": 72.15,
+        "max": 72.5
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "saved_bandwidth_bytes": {
+        "median": 121132,
+        "min": 119653,
+        "max": 121133
+      }
+    },
+    {
+      "site": "https://www.haskell.org/",
+      "reps": 5,
+      "hit_ratio_pct": {
+        "median": 72.58,
+        "min": 72.36,
+        "max": 72.58
+      },
+      "errors": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "saved_bandwidth_bytes": {
+        "median": 2263170,
+        "min": 2261481,
+        "max": 2263170
+      }
+    }
+  ]
+}

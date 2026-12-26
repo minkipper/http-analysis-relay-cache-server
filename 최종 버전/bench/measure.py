@@ -2,10 +2,11 @@
 """
 Reproducible measurements for the caching proxy (Python standard library only).
 
-    python3 bench/measure.py              # load + page
+    python3 bench/measure.py              # load + page + crowd
     python3 bench/measure.py load         # latency distribution at several request rates
     python3 bench/measure.py page         # full page load over a long-RTT path
     python3 bench/measure.py page --url http://example.org/   # same, against a real HTTP site
+    python3 bench/measure.py crowd        # many users asking for the same new file at once
 
 Every run writes raw samples, per-run summaries and the environment to
 data/measurements/<timestamp>/. The full default run takes about 17 minutes;
@@ -15,8 +16,9 @@ How it measures
 - The origin, the proxy and this client are separate processes on one machine.
   The proxy is started through its normal command line, with a cold cache each run.
 - The local origin emulates distance by sleeping one RTT when a connection opens
-  (TCP handshake) and one RTT per request. Bandwidth limits, packet loss and TCP
-  slow start are NOT emulated.
+  (TCP handshake) and one RTT per request. In `crowd` all bodies also share one
+  emulated link, so they are sent one after another. Packet loss and TCP slow start
+  are NOT emulated, and `load` and `page` have no bandwidth limit.
 - `load` is open-loop: requests are sent on a fixed schedule and latency counts from
   the scheduled time, so queueing delay under overload is not hidden.
 - In `load`, every client request opens a new connection, in every condition. In `page`,
@@ -28,10 +30,12 @@ How it measures
 import argparse
 import csv
 import gzip
+import hashlib
 import html.parser
 import http.client
 import http.server
 import json
+import os
 import platform
 import queue
 import random
@@ -67,6 +71,8 @@ class Origin(http.server.ThreadingHTTPServer):
     rtt = 0.0
     assets = 0
     size = 0
+    link_mbps = 0.0  # 0 = unlimited
+    link = threading.Lock()
     lock = threading.Lock()
     counts = {"requests": 0, "connections": 0}
 
@@ -95,6 +101,9 @@ class OriginHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/":
             tags = "".join(f'<img src="/asset/{i}.png">' for i in range(server.assets))
             return self.reply(f"<html><body>{tags}</body></html>".encode(), "text/html")
+        if server.link_mbps:
+            with server.link:
+                time.sleep(server.size * 8 / (server.link_mbps * 1e6))
         return self.reply(b"x" * server.size, "image/png")
 
     def reply(self, body, content_type):
@@ -106,33 +115,36 @@ class OriginHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def serve_origin(rtt_ms, assets, size):
+def serve_origin(rtt_ms, assets, size, link_mbps):
     server = Origin((HOST, 0), OriginHandler)
-    server.rtt, server.assets, server.size = rtt_ms / 1000, assets, size
+    server.rtt, server.assets, server.size, server.link_mbps = rtt_ms / 1000, assets, size, link_mbps
     print(server.server_address[1], flush=True)
     server.serve_forever()
 
 
 # ------------------------------------------------------------------- processes
-def start_origin(rtt_ms, assets, size):
+def start_origin(rtt_ms, assets, size, link_mbps=0):
     proc = subprocess.Popen(
-        [sys.executable, __file__, "_origin", str(rtt_ms), str(assets), str(size)],
+        [sys.executable, __file__, "_origin", str(rtt_ms), str(assets), str(size), str(link_mbps)],
         stdout=subprocess.PIPE,
         text=True,
     )
     return proc, int(proc.stdout.readline())
 
 
-def start_proxy(flags):
+def start_proxy(flags, https=False):
     with socket.socket() as probe:
         probe.bind((HOST, 0))
         port = probe.getsockname()[1]
     proc = subprocess.Popen(
-        [sys.executable, str(PROXY), "--port", str(port), "--no-browser", "--no-https-cache",
-         "--no-control-console", "--quiet", "--agent-interval", "0", *flags],
+        [sys.executable, str(PROXY), "--port", str(port), "--no-browser", "--no-control-console",
+         "--quiet", "--agent-interval", "0",
+         # The local origin is a loopback address, which the proxy refuses by default.
+         *([] if https else ["--no-https-cache", "--allow-private-targets"]), *flags],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env={**os.environ, "UPSTAGE_API_KEY": ""},  # never call Solar while measuring
     )
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and proc.poll() is None:
@@ -404,6 +416,75 @@ def measure_page(args, out):
     return summarize(runs, ["condition", "visit"], ["load_s", "resources", "bytes", "failed"])
 
 
+# ----------------------------------------------------------------- experiment 3
+CROWD_CONDITIONS = {
+    "direct": None,
+    "proxy_no_coalesce": ["--no-coalesce"],
+    "proxy_coalesce": [],
+}
+
+
+def rush(users, address, target, host_header, size):
+    """All users request the same file at the same moment; returns [(latency_ms, error)]."""
+    barrier, results = threading.Barrier(users), []
+
+    def user():
+        barrier.wait()
+        start, error = time.perf_counter(), ""
+        try:
+            if fetch_once(address, target, host_header) != size:
+                error = "short body"
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            error = str(exc) or type(exc).__name__
+        results.append(((time.perf_counter() - start) * 1000, error))
+
+    threads = [threading.Thread(target=user) for _ in range(users)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return results
+
+
+def measure_crowd(args, out):
+    runs, raw = [], []
+    for rep in range(1, args.reps + 1):
+        plan = [(cond, users) for cond in CROWD_CONDITIONS for users in args.users]
+        random.Random(rep).shuffle(plan)
+        for cond, users in plan:
+            origin = proxy = None
+            try:
+                origin, origin_port = start_origin(args.rtt_ms, 0, args.crowd_size, args.link_mbps)
+                host = f"{HOST}:{origin_port}"
+                address, target = (HOST, origin_port), "/asset/new.png"
+                visits = ["-"]
+                if CROWD_CONDITIONS[cond] is not None:
+                    proxy, proxy_port = start_proxy(CROWD_CONDITIONS[cond])
+                    address, target = (HOST, proxy_port), f"http://{host}{target}"
+                    visits = ["cold", "warm"]
+                before = 0
+                for visit in visits:
+                    results = rush(users, address, target, host, args.crowd_size)
+                    total = origin_counts(origin_port)["requests"]
+                    good = [ms for ms, error in results if not error]
+                    raw += [{"rep": rep, "condition": cond, "visit": visit, "users": users,
+                             "latency_ms": round(ms, 3), "error": error} for ms, error in results]
+                    runs.append({
+                        "rep": rep, "condition": cond, "visit": visit, "users": users,
+                        "p50_ms": round(percentile(good, 50), 2) if good else "",
+                        "p95_ms": round(percentile(good, 95), 2) if good else "",
+                        "failed": users - len(good), "origin_requests": total - before,
+                    })
+                    before = total
+                    print("  crowd", runs[-1], flush=True)
+            finally:
+                stop(proxy)
+                stop(origin)
+    write_csv(out / "crowd_runs.csv", runs)
+    write_csv(out / "crowd_samples.csv", raw)
+    return summarize(runs, ["condition", "visit", "users"], ["p50_ms", "p95_ms", "failed", "origin_requests"])
+
+
 # --------------------------------------------------------------------- reporting
 def write_csv(path, rows):
     with open(path, "w", newline="", encoding="utf-8") as fp:
@@ -430,6 +511,14 @@ def summarize(runs, keys, metrics):
     return rows
 
 
+def source_hash():
+    """Identifies the measured code even when it is not committed yet."""
+    digest = hashlib.sha256()
+    for path in sorted(PROXY.parent.glob("*.py")):
+        digest.update(path.name.encode() + path.read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()
+
+
 def git_commit():
     try:
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
@@ -440,12 +529,12 @@ def git_commit():
 
 def main():
     if sys.argv[1:2] == ["_origin"]:
-        serve_origin(float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+        serve_origin(float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5]))
         return
     parser = argparse.ArgumentParser(description="Reproducible proxy measurements")
-    parser.add_argument("what", nargs="?", choices=["all", "load", "page"], default="all")
+    parser.add_argument("what", nargs="?", choices=["all", "load", "page", "crowd"], default="all")
     parser.add_argument("--reps", type=int, default=5)
-    parser.add_argument("--rates", type=int, nargs="+", default=[50, 100, 200, 400, 800], help="requests per second")
+    parser.add_argument("--rates", type=int, nargs="+", default=[100, 600, 800, 1200, 1600], help="requests per second")
     parser.add_argument("--duration", type=float, default=5.0, help="seconds per load run")
     parser.add_argument("--clients", type=int, default=400, help="max requests in flight")
     parser.add_argument("--objects", type=int, default=200, help="distinct URLs in the load test")
@@ -455,11 +544,14 @@ def main():
     parser.add_argument("--page-assets", type=int, default=204)
     parser.add_argument("--page-size", type=int, default=10_000, help="bytes per page asset")
     parser.add_argument("--page-rtt-ms", type=float, default=341.0)
+    parser.add_argument("--users", type=int, nargs="+", default=[1, 2, 5, 10, 30, 50], help="simultaneous users")
+    parser.add_argument("--crowd-size", type=int, default=100_000, help="bytes of the file everyone requests")
+    parser.add_argument("--link-mbps", type=float, default=100.0, help="shared link to the origin in crowd")
     args = parser.parse_args()
     if args.url and urllib.parse.urlsplit(args.url).scheme != "http":
         parser.error("--url must start with http://")
-    if args.reps < 1 or args.duration <= 0 or min(args.rates) < 1:
-        parser.error("--reps, --duration and --rates must be positive")
+    if args.reps < 1 or args.duration <= 0 or min(args.rates + args.users) < 1:
+        parser.error("--reps, --duration, --rates and --users must be positive")
 
     out = ROOT / "data" / "measurements" / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
@@ -469,14 +561,17 @@ def main():
             "platform": platform.platform(),
             "python": platform.python_version(),
             "git_commit": git_commit(),
+            "source_sha256": source_hash(),
         },
         "settings": vars(args),
-        "conditions": CONDITIONS,
+        "conditions": {**CONDITIONS, **CROWD_CONDITIONS},
     }
     if args.what in ("all", "load"):
         result["load"] = measure_load(args, out)
     if args.what in ("all", "page"):
         result["page"] = measure_page(args, out)
+    if args.what in ("all", "crowd"):
+        result["crowd"] = measure_crowd(args, out)
     (out / "summary.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Saved -> {out}")
 
