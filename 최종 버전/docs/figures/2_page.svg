@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 340" role="img" aria-label="프록시만 붙이면 1.9배 느려지고, 연결을 재사용하면 회복된다" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<rect width="860" height="340" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="19" fill="#191919" text-anchor="start" font-weight="700">프록시만 붙이면 1.9배 느려지고, 연결을 재사용하면 회복된다</text>
+<text x="24.0" y="57.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">파일 205개(약 2MB)를 받는 시간, 5회의 중앙값. 왕복 지연 341ms를 흉내 낸 로컬 원 서버.</text>
+<line x1="190.0" y1="80.0" x2="190.0" y2="285.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="190.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0</text>
+<line x1="310.0" y1="80.0" x2="310.0" y2="285.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="310.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">5</text>
+<line x1="430.0" y1="80.0" x2="430.0" y2="285.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="430.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">10</text>
+<line x1="550.0" y1="80.0" x2="550.0" y2="285.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="550.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">15</text>
+<line x1="670.0" y1="80.0" x2="670.0" y2="285.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="670.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">20</text>
+<line x1="790.0" y1="80.0" x2="790.0" y2="285.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="790.0" y="303.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">25</text>
+<text x="790.0" y="321.0" font-size="12" fill="#666666" text-anchor="end" font-weight="400">초</text>
+<text x="178.0" y="106.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">직접 접속</text>
+<path d="M190.0 90.0h302.9q4 0 4 4v14.0q0 4 -4 4h-302.9z" fill="#8a8a8a"/>
+<text x="504.9" y="106.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">12.79초</text>
+<text x="178.0" y="145.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">프록시만</text>
+<path d="M190.0 129.0h574.2q4 0 4 4v14.0q0 4 -4 4h-574.2z" fill="#f47230"/>
+<text x="776.2" y="145.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">24.09초</text>
+<text x="178.0" y="184.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">+ 연결 재사용</text>
+<path d="M190.0 168.0h303.8q4 0 4 4v14.0q0 4 -4 4h-303.8z" fill="#00a383"/>
+<text x="505.8" y="184.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">12.82초</text>
+<text x="178.0" y="223.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">+ 캐시, 첫 방문</text>
+<path d="M190.0 207.0h303.7q4 0 4 4v14.0q0 4 -4 4h-303.7z" fill="#257de0"/>
+<text x="505.7" y="223.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">12.82초</text>
+<text x="178.0" y="262.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">+ 캐시, 재방문</text>
+<path d="M190.0 246.0h1.5q1.5 0 1.5 1.5v19.0q0 1.5 -1.5 1.5h-1.5z" fill="#257de0"/>
+<text x="201.0" y="262.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">0.04초</text>
+</svg>

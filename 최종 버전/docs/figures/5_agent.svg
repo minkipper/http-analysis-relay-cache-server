@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 510" role="img" aria-label="처음 보는 상황에서 Solar는 단순 규칙만큼 적중률을 낸다" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<rect width="860" height="510" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="19" fill="#191919" text-anchor="start" font-weight="700">처음 보는 상황에서 Solar는 단순 규칙만큼 적중률을 낸다</text>
+<text x="24.0" y="57.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">개발에 쓰지 않은 상황 5가지, 12개 구간의 평균 적중률, 5회의 중앙값.</text>
+<rect x="24" y="74" width="12" height="12" rx="3" fill="#8a8a8a"/>
+<text x="42.0" y="84.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">고정 설정</text>
+<rect x="123.5" y="74" width="12" height="12" rx="3" fill="#f47230"/>
+<text x="141.5" y="84.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">단순 규칙</text>
+<rect x="223.0" y="74" width="12" height="12" rx="3" fill="#257de0"/>
+<text x="241.0" y="84.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">Solar</text>
+<line x1="190.0" y1="100.0" x2="190.0" y2="455.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="190.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0</text>
+<line x1="310.0" y1="100.0" x2="310.0" y2="455.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="310.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">20</text>
+<line x1="430.0" y1="100.0" x2="430.0" y2="455.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="430.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">40</text>
+<line x1="550.0" y1="100.0" x2="550.0" y2="455.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="550.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">60</text>
+<line x1="670.0" y1="100.0" x2="670.0" y2="455.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="670.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">80</text>
+<line x1="790.0" y1="100.0" x2="790.0" y2="455.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="790.0" y="473.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">100</text>
+<text x="790.0" y="491.0" font-size="12" fill="#666666" text-anchor="end" font-weight="400">적중률 (%)</text>
+<text x="178.0" y="140.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">붐볐다가 한산해짐</text>
+<path d="M190.0 108.0h401.0q4 0 4 4v8.0q0 4 -4 4h-401.0z" fill="#8a8a8a"/>
+<text x="602.0" y="120.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">68</text>
+<path d="M190.0 126.0h465.5q4 0 4 4v8.0q0 4 -4 4h-465.5z" fill="#f47230"/>
+<text x="666.5" y="138.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">78</text>
+<path d="M190.0 144.0h465.5q4 0 4 4v8.0q0 4 -4 4h-465.5z" fill="#257de0"/>
+<text x="666.5" y="156.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">78</text>
+<text x="178.0" y="210.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">큰 파일 다운로드</text>
+<path d="M190.0 178.0h470.2q4 0 4 4v8.0q0 4 -4 4h-470.2z" fill="#8a8a8a"/>
+<text x="671.2" y="190.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">79</text>
+<path d="M190.0 196.0h547.8q4 0 4 4v8.0q0 4 -4 4h-547.8z" fill="#f47230"/>
+<text x="748.8" y="208.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">92</text>
+<path d="M190.0 214.0h544.3q4 0 4 4v8.0q0 4 -4 4h-544.3z" fill="#257de0"/>
+<text x="745.3" y="226.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">91</text>
+<text x="178.0" y="280.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">절반이 일회성 요청</text>
+<path d="M190.0 248.0h180.3q4 0 4 4v8.0q0 4 -4 4h-180.3z" fill="#8a8a8a"/>
+<text x="381.3" y="260.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">31</text>
+<path d="M190.0 266.0h234.7q4 0 4 4v8.0q0 4 -4 4h-234.7z" fill="#f47230"/>
+<text x="435.7" y="278.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">40</text>
+<path d="M190.0 284.0h237.5q4 0 4 4v8.0q0 4 -4 4h-237.5z" fill="#257de0"/>
+<text x="438.5" y="296.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">40</text>
+<text x="178.0" y="350.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">같은 순서로 반복</text>
+<path d="M190.0 318.0h1.5q1.5 0 1.5 1.5v13.0q0 1.5 -1.5 1.5h-1.5z" fill="#8a8a8a"/>
+<text x="200.0" y="330.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">0</text>
+<path d="M190.0 336.0h382.8q4 0 4 4v8.0q0 4 -4 4h-382.8z" fill="#f47230"/>
+<text x="583.8" y="348.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">64</text>
+<path d="M190.0 354.0h382.8q4 0 4 4v8.0q0 4 -4 4h-382.8z" fill="#257de0"/>
+<text x="583.8" y="366.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">64</text>
+<text x="178.0" y="420.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">인기가 계속 바뀜</text>
+<path d="M190.0 388.0h361.3q4 0 4 4v8.0q0 4 -4 4h-361.3z" fill="#8a8a8a"/>
+<text x="562.3" y="400.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">61</text>
+<path d="M190.0 406.0h361.3q4 0 4 4v8.0q0 4 -4 4h-361.3z" fill="#f47230"/>
+<text x="562.3" y="418.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">61</text>
+<path d="M190.0 424.0h364.3q4 0 4 4v8.0q0 4 -4 4h-364.3z" fill="#257de0"/>
+<text x="565.3" y="436.5" font-size="12" fill="#191919" text-anchor="start" font-weight="700">61</text>
+</svg>

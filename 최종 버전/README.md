@@ -1,56 +1,90 @@
-# 멀티스레드 기반 고성능 HTTP/HTTPS 프록시 및 LRU 캐싱 서버 — 최종 제출본 (`최종 버전/`)
+# 최종 버전: 실행과 재현 안내
 
-> **2026-2 컴퓨터 네트워크 팀 프로젝트 (팀 CACHE_COW) 최종 완성본 패키지 (2026-12-21)**  
-> **포함 구성:** 최종 단일 실행파일(`LRUProxyServer.exe`) · 전체 최신 8모듈 소스(`src/`) · 브라우저 vs 프록시 비교 분석 보고서(MD/PDF) · 최종 발표 슬라이드(`docs/`) · 실측 원시 데이터 및 Wireshark 분석 결과(`data/`) · 최종 시연 영상(`LRU_캐시_프록시_서버_소개영상.mp4`)
+모든 명령은 **이 폴더(`최종 버전/`)에서** 실행합니다. macOS와 Linux 기준이며, Windows에서는 `python3` 대신 `python`을 씁니다.
 
----
+- Python 3.9 이상, `openssl` (추가 패키지 없음)
+- macOS 27, Python 3.9와 3.12에서 확인했습니다.
 
-## 1. 빠른 실행 방법
+## 1. 동작 확인
 
-### 방법 A. Windows 단일 실행파일 바로 실행 (Python 불필요)
-1. (선택) Upstage Solar AI 진단을 사용하려면 `.env.example`을 같은 폴더에 `.env`로 복사해 `UPSTAGE_API_KEY`를 입력합니다. *(미설정 시 로컬 폴백으로 정상 동작합니다.)*
-2. 최초 1회 HTTPS 캐싱용 사설 Root CA 등록이 필요하면 PowerShell에서 아래 명령을 실행합니다.
-   ```powershell
-   .\LRUProxyServer.exe --install-ca
-   ```
-3. **`LRUProxyServer.exe`**를 실행하면 **메인 프록시 요청 로그 콘솔**과 **실시간 성능 대시보드·블랙리스트 제어 콘솔**이 함께 뜨며, 선택한 브라우저(Chrome/Edge 등)가 자동으로 연결됩니다.
-   - 제어 콘솔 실시간 명령: `block <도메인>`, `unblock <도메인>`, `list`, `clear`, `quit`
-   - 통합 자체 테스트(50/50) 실행:
-     ```powershell
-     .\LRUProxyServer.exe --self-test
-     ```
-
-### 방법 B. Python 소스코드로 실행 (Python 3.10+ 표준 라이브러리 전용)
-```powershell
-python src/integrated_https_proxy.py
+```bash
+python3 src/integrated_https_proxy.py --self-test
 ```
 
-### 통합 검증 및 단위 테스트 재현 (선택)
-```powershell
-.\LRUProxyServer.exe --self-test                  # 단일 EXE 통합 3단계 검증 (50/50 PASS)
-python src/integrated_https_proxy.py --self-test  # 분산 8모듈 통합 검증 (50/50 PASS)
-python src/lru_cache.py                           # O(1) LRU + TTL 단위 검증 (46/46 PASS)
+마지막 줄에 `UnifiedE2E=13/13 PASS`가 나오면 정상입니다. 인터넷이 필요 없습니다.
+
+## 2. 캐시가 동작하는 모습 보기
+
+터미널 하나에서 프록시를 켭니다. 인증서를 등록할지 물으면 `n`을 입력해도 됩니다.
+
+```bash
+python3 src/integrated_https_proxy.py --no-browser
 ```
 
----
+다른 터미널에서 아래 명령을 **두 번** 실행합니다. 두 번째에는 프록시 화면에 `HIT` 또는 `SWR`(만료된 응답을 먼저 주고 뒤에서 갱신)이 나오고 시간이 크게 줄어듭니다.
 
-## 2. 최종 폴더 구성
+```bash
+curl --cacert src/certs/ca.crt -x http://127.0.0.1:8888 -o /dev/null -s -w '%{time_total}s\n' https://docs.python.org/3/_static/pygments.css
+```
 
-| 파일 / 폴더 | 설명 |
-| :--- | :--- |
-| **`LRUProxyServer.exe`** | 10~14주차 최신 8개 모듈(선택적 HTTPS MITM · 업스트림 TLS 풀링 · 듀얼 콘솔 · RFC 9111 TTL/`304` · `Vary: Accept-Encoding` · 요청 측 `chunked`)을 단일 패키징한 **Windows 독립 실행파일** (`8.58 MB`, `--self-test` `50/50 PASS`) |
-| **`LRUProxyServer.spec`** | `LRUProxyServer.exe` 재현 빌드용 PyInstaller 설정 파일 |
-| **`브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf` / `.md`** | 브라우저 기본 캐시(L1, Private) vs 우리 프록시 캐시(L2, Shared) vs 2계층 하이브리드(L1+L2) 6시나리오 Chrome CDP 실측 심층 비교 보고서 |
-| **`LRU_캐시_프록시_서버_소개영상.mp4`** | 최종 완성본 발표·시연 영상 (60fps, `35.9 MB`) |
-| `src/` | 최신 8개 분산 모듈 원본(`proxy.py`, `http_parser.py`, `lru_cache.py`, `role_d_concurrency.py`, `pki.py`, `tls_session.py`, `cache_policy.py`, `integrated_https_proxy.py`) 및 성능 분석 도구(`role4_analysis.py`) |
-| `data/` | Chrome CDP 실측 원시 JSON/CSV(`browser_vs_proxy_benchmark.json`, `docs_python_1212v2_cdp_benchmark.csv`), Wireshark 3장면 분석 요약(`wireshark_3scenes_summary.json`), 내부 스윕 벤치마크(`benchmark_summary.csv`, `domain_probe.csv`, `performance_report.html`) |
-| `docs/` | 14주차 최종 보고서(`14주차_보고서.pdf`/`.md`), 초기 README 대비 차이점 보고서(`초기_README_대비_최종구현_차이점_보고서.pdf`/`.md`), 최종 발표 슬라이드(`CACHE_COW_최종발표_슬라이드_시안.pdf`, `최종발표_슬라이드_시안.html`) |
-| `.env.example` | Upstage Solar AI 에이전트용 선택 환경변수 예시 파일 |
+`Ctrl+C`로 끄면 통계와 에이전트의 조정 기록이 출력됩니다.
 
----
+브라우저로 쓰려면 `--no-browser`를 빼고 실행합니다. HTTPS 사이트를 저장하려면 프록시가 만든 인증서를 신뢰하도록 등록해야 합니다. 방법과 주의할 점은 [인증서 안내](../docs/CA_GUIDE.md)에 있습니다. 등록하지 않아도 측정과 테스트는 모두 실행됩니다.
 
-## 3. 관련 최종 문서
-* **14주차 최종 보고서:** [`../14주차/14주차_보고서.md`](../14주차/14주차_보고서.md) ([PDF](docs/14주차_보고서.pdf))
-* **브라우저 vs 프록시 비교 보고서:** [`브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf`](브라우저_캐싱_vs_프록시_캐싱_비교_보고서.pdf) ([Markdown](브라우저_캐싱_vs_프록시_캐싱_비교_보고서.md))
-* **최종 발표 슬라이드:** [`docs/CACHE_COW_최종발표_슬라이드_시안.pdf`](docs/CACHE_COW_최종발표_슬라이드_시안.pdf)
-* **초기 README 대비 최종 구현 차이점 보고서:** [`docs/초기_README_대비_최종구현_차이점_보고서.pdf`](docs/초기_README_대비_최종구현_차이점_보고서.pdf) ([Markdown](docs/초기_README_대비_최종구현_차이점_보고서.md))
+## 3. Solar 에이전트
+
+`.env.example`을 `src/.env`로 복사하고 `UPSTAGE_API_KEY`를 입력합니다.
+
+```bash
+cp .env.example src/.env
+```
+
+에이전트는 30초마다 다음을 반복합니다. 요청이 20건보다 적으면 더 모일 때까지 기다립니다.
+
+1. 적중률, 밀려난 뒤 다시 요청된 수, 실제로 쓰인 크기를 읽습니다.
+2. Solar가 도구 호출로 캐시 크기를 늘릴지, 줄일지, 그대로 둘지 정합니다.
+3. 코드가 변경 폭을 제한합니다. 부족하다는 증거가 있을 때만 한 번에 2배까지 늘리고, 최근에 쓴 양보다 작게 줄이지 않습니다.
+4. 다시 측정해서 적중률이 2%p 넘게 떨어졌으면 이전 설정으로 되돌립니다.
+
+키가 없으면 단순 규칙이 대신 결정합니다. Solar에는 숫자 지표와 설정, 조정 기록만 보내고 방문한 주소는 보내지 않습니다. `--agent-interval 0`으로 끌 수 있습니다.
+
+## 4. 측정 재현
+
+| 명령 | 내용 | 걸리는 시간 |
+|---|---|---|
+| `python3 bench/measure.py` | 요청률별 부하, 페이지 로딩, 동시 접속 | 약 17분 |
+| `python3 bench/browser.py` | 실제 Chrome의 페이지 로딩 (Chrome 필요, macOS·Linux) | 약 2분 |
+| `python3 bench/agent.py` | 고정 설정, 단순 규칙, Solar 비교 (API 키 필요) | 약 8분 |
+| `python3 bench/charts.py` | 결과로 그래프 다시 그리기 | 몇 초 |
+
+앞의 세 명령은 `--reps 1` 또는 `--sets 1`로 짧게 돌려볼 수 있습니다. 측정 방법의 자세한 설명은 각 파일의 맨 위에 있습니다.
+
+결과는 `data/measurements/<날짜-시각>/`에 원자료와 함께 저장됩니다. `summary.json`의 `source_sha256`은 측정에 쓴 `src/` 코드의 지문입니다.
+
+| 보고서의 측정 | 폴더 | 측정한 코드 |
+|---|---|---|
+| 요청률별 부하 | `20261226-173813` | 커밋 `9a51fe3` |
+| 동시 접속 | `20261226-174733` | 커밋 `9a51fe3` |
+| 페이지 로딩 (로컬, arngren.net) | `20261226-174815`, `20261226-174817` | 커밋 `9a51fe3` |
+| 실제 Chrome | `20261226-180425-browser` | 커밋 `9a51fe3` |
+| 에이전트 비교 (첫 설계) | `20261226-181156-agent` | 개발 중 코드 |
+| 에이전트 비교 (최종) | `20261226-182032-agent` | 커밋 `59759dd` |
+
+`9a51fe3` 이후에는 에이전트 부분만 바뀌었고, 성능 측정은 에이전트를 끄고 했습니다.
+
+## 5. 폴더 구성
+
+| 위치 | 내용 |
+|---|---|
+| `src/proxy.py` | 소켓 송수신, 원 서버 연결과 재사용, 터널 |
+| `src/http_parser.py` | HTTP 요청 해석, 차단 목록 |
+| `src/lru_cache.py` | 바이트 용량 기준 LRU 캐시, 만료 시간 |
+| `src/cache_policy.py` | 무엇을 얼마나 저장할지에 대한 HTTP 표준 규칙 |
+| `src/pki.py`, `src/tls_session.py` | 사설 인증서 발급, 지정한 사이트의 HTTPS 처리 |
+| `src/role_d_concurrency.py` | 작업 스레드, 통계, 에이전트 |
+| `src/integrated_https_proxy.py` | 전체를 합친 서버와 실행 옵션 |
+| `bench/` | 측정과 그래프 스크립트 |
+| `data/measurements/` | 측정 원자료 |
+| `docs/최종_보고서.md` | 최종 보고서 |
+
+이 표에 없는 파일은 이전 단계의 기록이며, 현재 결과의 근거로 쓰지 않습니다.

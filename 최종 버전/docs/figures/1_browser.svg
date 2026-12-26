@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" role="img" aria-label="다음 방문자부터는 빨라지지만, 첫 방문자는 더 느리다" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<rect width="860" height="470" fill="#ffffff"/>
+<text x="24.0" y="34.0" font-size="19" fill="#191919" text-anchor="start" font-weight="700">다음 방문자부터는 빨라지지만, 첫 방문자는 더 느리다</text>
+<text x="24.0" y="57.0" font-size="13" fill="#666666" text-anchor="start" font-weight="400">실제 Chrome의 페이지 로딩 시간. 점 하나가 새 브라우저의 방문 한 번이고, 굵은 선이 중앙값입니다.</text>
+<text x="24.0" y="92.0" font-size="14" fill="#191919" text-anchor="start" font-weight="700">haskell.org (먼 서버)</text>
+<line x1="190.0" y1="104.0" x2="190.0" y2="218.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="190.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0</text>
+<line x1="310.0" y1="104.0" x2="310.0" y2="218.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="310.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">1</text>
+<line x1="430.0" y1="104.0" x2="430.0" y2="218.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="430.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">2</text>
+<line x1="550.0" y1="104.0" x2="550.0" y2="218.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="550.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">3</text>
+<line x1="670.0" y1="104.0" x2="670.0" y2="218.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="670.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">4</text>
+<line x1="790.0" y1="104.0" x2="790.0" y2="218.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="790.0" y="236.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">5</text>
+<text x="790.0" y="254.0" font-size="12" fill="#666666" text-anchor="end" font-weight="400">초</text>
+<text x="178.0" y="128.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">직접 접속</text>
+<circle cx="455.1" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="467.8" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="500.5" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="499.5" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="479.5" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="472.4" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="467.5" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="505.6" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="530.1" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="464.3" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="504.0" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="461.1" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="482.7" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="497.6" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="515.9" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="492.1" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="475.9" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="492.4" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="499.8" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="614.5" cy="124.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="492.2" y1="112.0" x2="492.2" y2="136.0" stroke="#191919" stroke-width="3"/>
+<text x="626.5" y="128.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">2.52초</text>
+<text x="178.0" y="165.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">프록시, 첫 방문자</text>
+<circle cx="693.7" cy="161.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="777.6" cy="161.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="651.9" cy="161.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="689.8" cy="161.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="700.9" cy="161.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="693.7" y1="149.0" x2="693.7" y2="173.0" stroke="#191919" stroke-width="3"/>
+<text x="789.6" y="165.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">4.20초</text>
+<text x="178.0" y="202.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">프록시, 다음 방문자</text>
+<circle cx="290.5" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="273.7" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="280.3" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="286.1" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="285.1" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="277.9" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="281.7" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="301.0" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="288.1" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="286.0" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="285.6" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="290.2" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="282.7" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="292.0" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="287.7" cy="198.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="286.0" y1="186.0" x2="286.0" y2="210.0" stroke="#191919" stroke-width="3"/>
+<text x="313.0" y="202.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">0.80초</text>
+<text x="24.0" y="282.0" font-size="14" fill="#191919" text-anchor="start" font-weight="700">docs.python.org (가까운 서버)</text>
+<line x1="190.0" y1="294.0" x2="190.0" y2="408.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="190.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0</text>
+<line x1="310.0" y1="294.0" x2="310.0" y2="408.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="310.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0.1</text>
+<line x1="430.0" y1="294.0" x2="430.0" y2="408.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="430.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0.2</text>
+<line x1="550.0" y1="294.0" x2="550.0" y2="408.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="550.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0.3</text>
+<line x1="670.0" y1="294.0" x2="670.0" y2="408.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="670.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0.4</text>
+<line x1="790.0" y1="294.0" x2="790.0" y2="408.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="790.0" y="426.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">0.5</text>
+<text x="790.0" y="444.0" font-size="12" fill="#666666" text-anchor="end" font-weight="400">초</text>
+<text x="178.0" y="318.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">직접 접속</text>
+<circle cx="642.8" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="570.8" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="565.2" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="688.2" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="664.2" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="629.9" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="629.6" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="562.2" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="607.5" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="615.8" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="600.4" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="602.7" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="587.0" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="611.3" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="560.3" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="565.4" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="634.4" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="546.6" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="562.6" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="578.4" cy="314.0" r="4.5" fill="#8a8a8a" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="601.5" y1="302.0" x2="601.5" y2="326.0" stroke="#191919" stroke-width="3"/>
+<text x="700.2" y="318.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">0.34초</text>
+<text x="178.0" y="355.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">프록시, 첫 방문자</text>
+<circle cx="724.1" cy="351.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="722.4" cy="351.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="709.2" cy="351.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="696.0" cy="351.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="770.2" cy="351.0" r="4.5" fill="#f47230" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="722.4" y1="339.0" x2="722.4" y2="363.0" stroke="#191919" stroke-width="3"/>
+<text x="782.2" y="355.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">0.44초</text>
+<text x="178.0" y="392.0" font-size="13" fill="#191919" text-anchor="end" font-weight="400">프록시, 다음 방문자</text>
+<circle cx="443.9" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="396.0" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="441.2" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="416.7" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="450.9" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="406.5" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="387.3" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="403.5" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="405.2" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="452.3" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="426.6" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="414.8" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="412.1" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="436.4" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="435.8" cy="388.0" r="4.5" fill="#257de0" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.5"/>
+<line x1="416.7" y1="376.0" x2="416.7" y2="400.0" stroke="#191919" stroke-width="3"/>
+<text x="464.3" y="392.0" font-size="13" fill="#191919" text-anchor="start" font-weight="700">0.19초</text>
+</svg>
