@@ -82,10 +82,11 @@ cp .env.example src/.env
 | `src/cache_policy.py` | 무엇을 얼마나 저장할지에 대한 HTTP 표준 규칙 |
 | `src/pki.py`, `src/tls_session.py` | 사설 인증서 발급, 지정한 사이트의 HTTPS 처리 |
 | `src/role_d_concurrency.py` | 작업 스레드, 통계, 에이전트 |
+| `src/role4_analysis.py` | 초기 분석 도구 (현재 측정에는 쓰지 않음) |
 | `src/integrated_https_proxy.py` | 전체를 합친 서버와 실행 옵션 |
 | `bench/` | 측정과 그래프 스크립트 |
 | `data/measurements/` | 측정 원자료 |
 | `data/demo/` | 소개 영상에 쓴 실제 프록시 로그와 화면 녹화의 시간 기록 |
 | `docs/최종_보고서.md` | 최종 보고서 |
 
-이 표에 없는 파일은 이전 단계의 기록이며, 현재 결과의 근거로 쓰지 않습니다.
+이전 단계의 보고서와 데이터는 저장소의 `14주차/`에 있으며, 현재 결과의 근거로 쓰지 않습니다.
