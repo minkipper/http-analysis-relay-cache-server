@@ -134,7 +134,7 @@ def page_figure():
     svg.save("2_page.svg")
 
 
-def line_figure(name, title, note, series, x_ticks, y_ticks, x_unit, y_unit):
+def line_figure(name, title, note, series, x_ticks, y_ticks, x_unit, y_unit, peak_of=None):
     svg = Svg(title, note, 440)
     svg.legend([(label, color) for label, color, _ in series], y=84)
     left, right, top, bottom = 70, WIDTH - 90, 118, 380
@@ -153,6 +153,10 @@ def line_figure(name, title, note, series, x_ticks, y_ticks, x_unit, y_unit):
                          'stroke-linejoin="round" stroke-linecap="round"/>')
         for x, y in points:
             svg.dot(x_of(x), y_of(y), color)
+    for label, color, points in series:
+        if label == peak_of:
+            x, y = max(points, key=lambda point: point[1])
+            svg.text(x_of(x), y_of(y) + 26, f"최대 {y:,.0f}", fill=color, anchor="middle", weight=700)
     used = []
     # End labels, highest first, moved down when two lines end close together.
     for x, y in sorted((points[-1] for _, _, points in series), key=lambda point: -point[1]):
@@ -175,7 +179,8 @@ def load_figure():
     limits = [max(y for _, y in points) for _, _, points in series]
     line_figure("3_load.svg", f"연결 재사용은 처리 한계를 초당 {limits[0]:.0f}건에서 {limits[1]:,.0f}건으로 높인다",
                 "보낸 요청률에 따른 실제 처리율, 5회의 중앙값. 왕복 지연 50ms를 흉내 낸 로컬 원 서버.",
-                series, [0, 400, 800, 1200, 1600], [0, 400, 800, 1200, 1600], "보낸 요청 (건/초)", "처리한 요청 (건/초)")
+                series, [0, 400, 800, 1200, 1600], [0, 400, 800, 1200, 1600], "보낸 요청 (건/초)", "처리한 요청 (건/초)",
+                peak_of="+ 연결 재사용")
 
 
 def crowd_figure():
